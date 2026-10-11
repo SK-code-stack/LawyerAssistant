@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { LanguageMode, OrbState } from '../types';
 import { Mic, MicOff, Send, X, Globe, Sparkles } from 'lucide-react';
+import { voiceService } from '../services/voiceStub';
 
 interface CommandBarProps {
   orbState: OrbState;
@@ -44,11 +45,12 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     <footer className="fixed bottom-0 left-0 right-0 z-30 bg-[#0A1020]/90 backdrop-blur-xl border-t border-white/[0.08] p-2.5 sm:p-3.5 select-none">
       <div className="max-w-3xl mx-auto space-y-2">
         {/* Quick Voice / Typed Prompt Chips for effortless testing */}
+        {/* Quick Voice / Typed Prompt Chips for effortless testing */}
         {!isListening && orbState === 'idle' && !hasActiveJob && (
-          <div className="hidden sm:flex items-center space-x-2 overflow-x-auto pb-1 no-scrollbar text-[11px]">
+          <div className="flex items-center space-x-2 overflow-x-auto pb-1 no-scrollbar text-[11px]">
             <span className="text-[#9AA4B8] font-medium flex items-center space-x-1 shrink-0">
               <Sparkles className="w-3 h-3 text-[#C8A24A]" />
-              <span>Suggested:</span>
+              <span className="hidden xs:inline">Suggested:</span>
             </span>
             {[
               'Instagram aur Facebook dono pe aik reel banao khula pe',
@@ -60,6 +62,32 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 type="button"
                 onClick={() => handleChipClick(chip)}
                 className="px-2.5 py-1 rounded-full bg-[#16223A] border border-white/[0.06] hover:border-[#C8A24A]/40 text-[#9AA4B8] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left"
+              >
+                &ldquo;{chip}&rdquo;
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Spoken quick chips when listening */}
+        {isListening && (
+          <div className="flex items-center space-x-2 overflow-x-auto pb-1 no-scrollbar text-[11px]">
+            <span className="text-[#E0A93B] font-medium flex items-center space-x-1 shrink-0">
+              <Mic className="w-3 h-3 text-[#E0A93B] animate-pulse" />
+              <span>Tap phrase to speak:</span>
+            </span>
+            {[
+              'Instagram aur Facebook dono pe aik reel banao khula pe',
+              'Child custody awareness post on Facebook',
+              'Talaq-e-Tafweez Clause 18 post for Instagram',
+            ].map((chip, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  voiceService.setTranscript(chip);
+                }}
+                className="px-2.5 py-1 rounded-full bg-[#16223A] border border-[#E0A93B]/40 hover:border-[#C8A24A] text-[#DFBE6E] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left"
               >
                 &ldquo;{chip}&rdquo;
               </button>
@@ -105,8 +133,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               disabled={isListening || isBusy}
               placeholder={
                 isListening
-                  ? 'Listening to your voice... (tap mic or orb to finish)'
-                  : 'Type in English or Roman Urdu (e.g. reel banao khula pe)...'
+                  ? 'Listening... tap gold button or orb to finish'
+                  : 'Type command in English or Roman Urdu...'
               }
               className="w-full bg-[#111A2E] border border-white/[0.08] focus:border-[#C8A24A]/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/30 transition-all disabled:opacity-60 pr-10"
             />
@@ -121,7 +149,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             )}
           </form>
 
-          {/* Large Thumb-Reachable Primary Microphone Trigger (Min 48px target) */}
+          {/* Large Thumb-Reachable Primary Action Button (Min 48px target) */}
           <div className="flex items-center space-x-1.5 shrink-0">
             {isListening ? (
               <>
@@ -142,12 +170,25 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   onClick={onSubmitListening}
                   aria-label="Submit recorded command"
                   className="w-12 h-12 rounded-xl bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] flex items-center justify-center shadow-[0_0_20px_rgba(200,162,74,0.4)] transition-all animate-pulse focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-                  title="Tap when finished speaking"
+                  title="Tap when finished speaking to submit"
                 >
                   <Send className="w-5 h-5" />
                 </button>
               </>
+            ) : textInput.trim() ? (
+              /* When user typed text, big button becomes gold SEND */
+              <button
+                type="button"
+                onClick={handleTextSubmit}
+                disabled={isBusy}
+                aria-label="Submit typed command"
+                className="w-12 h-12 rounded-xl bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all font-semibold focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
+                title="Send command"
+              >
+                <Send className="w-5 h-5" />
+              </button>
             ) : (
+              /* Idle state: primary mic button */
               <button
                 type="button"
                 onClick={onStartListening}

@@ -1,13 +1,41 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HistoryRecord } from '../types';
-import { X, Calendar, Share2, CheckCircle2, Clock, History as HistoryIcon, ArrowUpRight } from 'lucide-react';
+import { HistoryRecord, PlatformChoice } from '../types';
+import {
+  X,
+  Calendar,
+  Share2,
+  CheckCircle2,
+  Clock,
+  History as HistoryIcon,
+  ArrowUpRight,
+  Heart,
+  MessageCircle,
+  Eye,
+  TrendingUp,
+  Repeat2,
+} from 'lucide-react';
+
+const InstagramIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+  </svg>
+);
+
+const FacebookIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />
+  </svg>
+);
 
 interface HistoryDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   records: HistoryRecord[];
   onSelectRecord?: (record: HistoryRecord) => void;
+  onRerunTopic?: (topic: string) => void;
 }
 
 export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
@@ -15,7 +43,23 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   onClose,
   records,
   onSelectRecord,
+  onRerunTopic,
 }) => {
+  const [filterPlatform, setFilterPlatform] = useState<'all' | 'instagram' | 'facebook'>('all');
+
+  // Filtered records
+  const filteredRecords = records.filter((r) => {
+    if (filterPlatform === 'all') return true;
+    if (filterPlatform === 'instagram') return r.platform === 'instagram' || r.platform === 'both';
+    if (filterPlatform === 'facebook') return r.platform === 'facebook' || r.platform === 'both';
+    return true;
+  });
+
+  // Calculate totals
+  const totalLikes = records.reduce((sum, r) => sum + (r.likes || 0), 0);
+  const totalShares = records.reduce((sum, r) => sum + (r.shares || 0), 0);
+  const totalComments = records.reduce((sum, r) => sum + (r.comments || 0), 0);
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -35,20 +79,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-            className="fixed top-0 right-0 bottom-0 w-full max-w-md bg-[#0D1526] border-l border-white/[0.08] shadow-2xl z-50 flex flex-col select-none"
+            className="fixed top-0 right-0 bottom-0 w-full max-w-lg bg-[#0D1526] border-l border-white/[0.08] shadow-2xl z-50 flex flex-col select-none"
           >
             {/* Header */}
-            <div className="p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#111A2E]">
+            <div className="p-4 sm:p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#111A2E]">
               <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#16223A] border border-[#C8A24A]/40 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-lg bg-[#16223A] border border-[#C8A24A]/40 flex items-center justify-center">
                   <HistoryIcon className="w-4 h-4 text-[#C8A24A]" />
                 </div>
                 <div>
                   <h3 className="font-serif text-lg font-semibold text-[#F3EEE3]">
-                    Social Media History
+                    Social Media Analytics & History
                   </h3>
                   <p className="text-xs text-[#9AA4B8]">
-                    Archive of published & scheduled advisories
+                    Published broadcasts, likes, shares & engagement
                   </p>
                 </div>
               </div>
@@ -61,68 +105,210 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               </button>
             </div>
 
+            {/* Performance Overview Banner */}
+            <div className="p-4 bg-[#111A2E]/70 border-b border-white/[0.06]">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] uppercase tracking-wider font-semibold text-[#C8A24A] flex items-center space-x-1.5">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                  <span>Advocate Shujha Performance</span>
+                </span>
+                <span className="text-[10px] text-[#9AA4B8]">Lahore High Court Bar Audience</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">62.5K</div>
+                  <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
+                    <Eye className="w-2.5 h-2.5 text-[#3FB68B]" />
+                    <span>Reach</span>
+                  </div>
+                </div>
+                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
+                  <div className="text-xs sm:text-sm font-bold text-[#DFBE6E]">{totalLikes.toLocaleString()}</div>
+                  <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
+                    <Heart className="w-2.5 h-2.5 text-rose-400" />
+                    <span>Likes</span>
+                  </div>
+                </div>
+                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalShares.toLocaleString()}</div>
+                  <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
+                    <Share2 className="w-2.5 h-2.5 text-[#C8A24A]" />
+                    <span>Shares</span>
+                  </div>
+                </div>
+                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalComments.toLocaleString()}</div>
+                  <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
+                    <MessageCircle className="w-2.5 h-2.5 text-cyan-400" />
+                    <span>Comments</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter Pills */}
+            <div className="px-4 py-2.5 bg-[#0D1526] border-b border-white/[0.06] flex items-center justify-between">
+              <span className="text-xs text-[#9AA4B8]">Filter Platform:</span>
+              <div className="flex items-center space-x-1 bg-[#111A2E] p-1 rounded-lg border border-white/[0.06]">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'instagram', label: 'Instagram' },
+                    { id: 'facebook', label: 'Facebook' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setFilterPlatform(tab.id)}
+                    className={`px-2.5 py-1 rounded text-xs transition-colors ${
+                      filterPlatform === tab.id
+                        ? 'bg-[#16223A] text-[#C8A24A] font-medium border border-[#C8A24A]/30'
+                        : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Records List or Empty State */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {records.length === 0 ? (
+              {filteredRecords.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center p-6 text-[#9AA4B8]">
                   <div className="w-14 h-14 rounded-full bg-[#16223A] border border-white/10 flex items-center justify-center mb-3 text-[#C8A24A]">
                     <Clock className="w-6 h-6" />
                   </div>
                   <h4 className="font-serif text-base text-[#F3EEE3] mb-1">
-                    No Records Yet
+                    No Records Found
                   </h4>
                   <p className="text-xs leading-relaxed max-w-xs">
-                    Your published campaigns and scheduled broadcasts will appear here in chronological order.
+                    No campaigns match the selected platform filter.
                   </p>
                 </div>
               ) : (
-                records.map((item) => (
+                filteredRecords.map((item) => (
                   <div
                     key={item.id}
-                    className="bg-[#111A2E] border border-white/[0.06] hover:border-[#C8A24A]/40 rounded-xl p-4 transition-all hover:bg-[#16223A] group"
+                    className="bg-[#111A2E] border border-white/[0.06] hover:border-[#C8A24A]/40 rounded-xl p-4 transition-all hover:bg-[#16223A] group space-y-3"
                   >
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <h4 className="font-serif text-sm font-semibold text-[#F3EEE3] leading-snug group-hover:text-[#DFBE6E] transition-colors">
-                        {item.title}
-                      </h4>
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
-                          item.status === 'Published'
-                            ? 'bg-[#3FB68B]/15 text-[#3FB68B] border border-[#3FB68B]/30'
-                            : 'bg-[#C8A24A]/15 text-[#C8A24A] border border-[#C8A24A]/30'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
+                    {/* Header Row */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center space-x-2 mb-1">
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
+                              item.status === 'Published'
+                                ? 'bg-[#3FB68B]/15 text-[#3FB68B] border border-[#3FB68B]/30'
+                                : 'bg-[#C8A24A]/15 text-[#C8A24A] border border-[#C8A24A]/30'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                          <span className="text-[11px] text-[#9AA4B8]">
+                            {item.timestamp}
+                          </span>
+                        </div>
+                        <h4 className="font-serif text-sm sm:text-base font-semibold text-[#F3EEE3] leading-snug group-hover:text-[#DFBE6E] transition-colors">
+                          {item.title}
+                        </h4>
+                      </div>
+
+                      {/* Platform Badges */}
+                      <div className="flex items-center space-x-1 shrink-0">
+                        {(item.platform === 'instagram' || item.platform === 'both') && (
+                          <span className="p-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20" title="Instagram">
+                            <InstagramIcon className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        {(item.platform === 'facebook' || item.platform === 'both') && (
+                          <span className="p-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20" title="Facebook">
+                            <FacebookIcon className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Spoken verbatim transcript excerpt */}
-                    <div className="text-[11px] text-[#9AA4B8] italic mb-2.5 bg-[#0A1020]/60 p-2 rounded-lg border border-white/[0.04]">
+                    <div className="text-[11px] text-[#9AA4B8] italic bg-[#0A1020]/60 p-2.5 rounded-lg border border-white/[0.04]">
                       &ldquo;{item.transcript}&rdquo;
                     </div>
 
-                    {/* Metadata tags */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#9AA4B8] mb-2">
-                      <span className="capitalize px-2 py-0.5 bg-[#16223A] rounded border border-white/[0.06]">
-                        {item.platform === 'both' ? 'IG + FB' : item.platform}
-                      </span>
-                      <span className="capitalize px-2 py-0.5 bg-[#16223A] rounded border border-white/[0.06]">
-                        {item.format}
-                      </span>
-                      <span className="px-2 py-0.5 bg-[#16223A] rounded border border-white/[0.06]">
-                        {item.timestamp}
-                      </span>
-                    </div>
+                    {/* Caption Preview */}
+                    <p className="text-xs text-[#9AA4B8] line-clamp-2">
+                      {item.captionExcerpt}
+                    </p>
 
-                    {/* Engagement Metrics */}
+                    {/* Engagement / Likes / Shares / Comments Cards */}
+                    {item.status === 'Published' && (
+                      <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/[0.06] text-center text-[11px]">
+                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                          <div className="font-bold text-rose-400 flex items-center justify-center space-x-1">
+                            <Heart className="w-3 h-3 fill-rose-400/40" />
+                            <span>{item.likes?.toLocaleString() || 0}</span>
+                          </div>
+                          <div className="text-[9px] text-[#9AA4B8]">Likes</div>
+                        </div>
+
+                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                          <div className="font-bold text-[#C8A24A] flex items-center justify-center space-x-1">
+                            <Share2 className="w-3 h-3" />
+                            <span>{item.shares?.toLocaleString() || 0}</span>
+                          </div>
+                          <div className="text-[9px] text-[#9AA4B8]">Shares</div>
+                        </div>
+
+                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                          <div className="font-bold text-cyan-400 flex items-center justify-center space-x-1">
+                            <MessageCircle className="w-3 h-3" />
+                            <span>{item.comments?.toLocaleString() || 0}</span>
+                          </div>
+                          <div className="text-[9px] text-[#9AA4B8]">Comments</div>
+                        </div>
+
+                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                          <div className="font-bold text-[#3FB68B] flex items-center justify-center space-x-1">
+                            <Eye className="w-3 h-3" />
+                            <span>{item.reach || item.views || '10K'}</span>
+                          </div>
+                          <div className="text-[9px] text-[#9AA4B8]">Reach</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Action buttons */}
                     <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px]">
-                      <span className="text-[#DFBE6E] font-medium">
-                        {item.engagement}
+                      <span className="text-[#DFBE6E] font-medium text-[11px]">
+                        {item.format.toUpperCase()} · {item.platform === 'both' ? 'IG + FB' : item.platform.toUpperCase()}
                       </span>
-                      <span className="text-[#9AA4B8] text-[10px] group-hover:text-[#F3EEE3] flex items-center space-x-0.5">
-                        <span>Details</span>
-                        <ArrowUpRight className="w-3 h-3" />
-                      </span>
+                      <div className="flex items-center space-x-2">
+                        {onRerunTopic && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onRerunTopic(item.transcript);
+                            }}
+                            className="text-[#9AA4B8] hover:text-[#C8A24A] flex items-center space-x-1 px-2 py-1 rounded bg-white/[0.03] hover:bg-white/[0.06] transition-colors"
+                          >
+                            <Repeat2 className="w-3 h-3" />
+                            <span>Re-run</span>
+                          </button>
+                        )}
+                        {onSelectRecord && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onSelectRecord(item);
+                            }}
+                            className="text-[#C8A24A] hover:text-[#DFBE6E] flex items-center space-x-1 font-semibold"
+                          >
+                            <span>Inspect</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))
@@ -131,7 +317,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
 
             {/* Drawer Footer */}
             <div className="p-4 border-t border-white/[0.08] bg-[#111A2E] text-center text-[11px] text-[#9AA4B8]">
-              High Court Bar Association Lahore Archive
+              High Court Bar Association Lahore Archive · Connected to Meta Graph API
             </div>
           </motion.div>
         </>

@@ -147,8 +147,8 @@ class VoiceManager {
       } else if (mode === 'english') {
         this.recognition.lang = 'en-PK';
       } else {
-        // Auto
-        this.recognition.lang = 'en-US';
+        // Auto: en-PK handles Pakistani English & South Asian accents accurately
+        this.recognition.lang = 'en-PK';
       }
 
       this.recognition.onstart = () => {
@@ -264,6 +264,12 @@ class VoiceManager {
     this.callbacks?.onStateChange('idle');
     this.callbacks?.onFinalResult(transcript);
     return transcript;
+  }
+
+  public setTranscript(text: string) {
+    this.fullTranscript = text;
+    this.callbacks?.onInterimResult(text);
+    this.callbacks?.onFinalResult(text);
   }
 
   public cancelListening() {

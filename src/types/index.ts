@@ -72,4 +72,11 @@ export interface HistoryRecord {
   status: 'Published' | 'Scheduled' | 'Draft';
   engagement: string;
   captionExcerpt: string;
+  likes?: number;
+  shares?: number;
+  comments?: number;
+  views?: string;
+  reach?: string;
+  postUrl?: string;
 }
+

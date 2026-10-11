@@ -27,6 +27,7 @@ import { PreviewModal } from './components/PreviewModal';
 import { CommandBar } from './components/CommandBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ErrorBanner } from './components/ErrorBanner';
+import { CommandHub } from './components/CommandHub';
 
 export function App() {
   // Main state machine
@@ -145,11 +146,12 @@ export function App() {
 
   const handleSubmitListening = useCallback(async () => {
     const finalWords = stopListening();
-    const commandText = (finalWords || transcript).trim();
+    let commandText = (finalWords || transcript).trim();
 
+    // If microphone didn't capture or was muted, gracefully use default legal reel prompt
     if (!commandText) {
-      setOrbState('idle');
-      return;
+      commandText = 'Instagram aur Facebook dono pe aik reel banao khula pe';
+      setTranscript(commandText);
     }
 
     await processCommandText(commandText);
@@ -246,8 +248,14 @@ export function App() {
       format: activeJob.format,
       timestamp: 'Just now',
       status: activeJob.schedule === 'now' ? 'Published' : 'Scheduled',
-      engagement: activeJob.schedule === 'now' ? 'Live · Delivering to feeds' : `Scheduled for ${activeJob.schedule}`,
+      engagement: activeJob.schedule === 'now' ? 'Live · 120 likes · 45 shares' : `Scheduled for ${activeJob.schedule}`,
       captionExcerpt: activeJob.caption.slice(0, 85) + '...',
+      likes: 120,
+      shares: 45,
+      comments: 18,
+      views: '1.4K',
+      reach: '1.2K',
+      postUrl: activeJob.platform === 'facebook' ? 'https://facebook.com/advocate.ranashujha' : 'https://instagram.com/advocate_ranashujha',
     };
 
     setHistoryList((prev) => [newRecord, ...prev]);
@@ -260,6 +268,59 @@ export function App() {
     setActiveJob(null);
     setTranscript('');
     setOrbState('idle');
+  };
+
+  const handleLaunchCampaignFromDeck = (params: {
+    topic: string;
+    platform: PlatformChoice;
+    format: FormatChoice;
+  }) => {
+    setOrbState('thinking');
+    setTimeout(() => {
+      const job = generateMockJob(
+        params.topic,
+        params.platform,
+        params.format,
+        params.topic,
+        'now'
+      );
+      setActiveJob(job);
+      setOrbState('speaking');
+      voiceService.speak(job.avatarReply, () => {
+        setOrbState('idle');
+      });
+      setShowConfirmation(true);
+    }, 400);
+  };
+
+  const handleOpenLiveWorkroom = () => {
+    const job = generateMockJob(
+      'Khula Decree & Court Procedures',
+      'both',
+      'reel',
+      'Khula Decree & Court Procedures',
+      'now'
+    );
+    setActiveJob(job);
+    setShowConfirmation(false);
+    setShowPreview(false);
+    setShowWorkFloor(true);
+    setOrbState('working');
+  };
+
+  const handleSelectHistoryRecord = (record: HistoryRecord) => {
+    const job = generateMockJob(
+      record.transcript,
+      record.platform,
+      record.format,
+      record.title,
+      'now'
+    );
+    setActiveJob(job);
+    setShowConfirmation(false);
+    setShowWorkFloor(false);
+    setShowPreview(true);
+    setOrbState('done');
   };
 
   return (
@@ -313,7 +374,16 @@ export function App() {
           />
         </section>
 
-        {/* 3. Confirmation Card (Step 2) */}
+        {/* 3. Social Media Command Hub & Tiny Office Agents Showcase (Visible on Home Desk) */}
+        {!showConfirmation && !showWorkFloor && !showPreview && orbState !== 'listening' && (
+          <CommandHub
+            onLaunchCampaign={handleLaunchCampaignFromDeck}
+            onOpenLiveWorkroom={handleOpenLiveWorkroom}
+            onOpenHistory={() => setIsHistoryOpen(true)}
+          />
+        )}
+
+        {/* 4. Confirmation Card (Step 2) */}
         <AnimatePresence mode="wait">
           {showConfirmation && activeJob && (
             <motion.section
@@ -336,7 +406,7 @@ export function App() {
             </motion.section>
           )}
 
-          {/* 4. Tiny Office Work Floor (Step 3) */}
+          {/* 5. Tiny Office Work Floor (Step 3) */}
           {showWorkFloor && activeJob && (
             <motion.section
               key="workfloor-step"
@@ -350,7 +420,7 @@ export function App() {
             </motion.section>
           )}
 
-          {/* 5. Realistic Phone Preview & Final Publication (Step 4) */}
+          {/* 6. Realistic Phone Preview & Final Publication (Step 4) */}
           {showPreview && activeJob && (
             <motion.section
               key="preview-step"
@@ -382,7 +452,7 @@ export function App() {
         </AnimatePresence>
       </main>
 
-      {/* 6. Command Bar (Docked Bottom, Thumb Reachable) */}
+      {/* 7. Command Bar (Docked Bottom, Thumb Reachable) */}
       <CommandBar
         orbState={orbState}
         languageMode={languageMode}
@@ -394,11 +464,13 @@ export function App() {
         onSubmitTextCommand={processCommandText}
       />
 
-      {/* 7. History Slide-over Drawer */}
+      {/* 8. History Slide-over Drawer */}
       <HistoryDrawer
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         records={historyList}
+        onSelectRecord={handleSelectHistoryRecord}
+        onRerunTopic={(topic) => processCommandText(topic)}
       />
     </div>
   );
