@@ -1,0 +1,285 @@
+import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+
+export const INITIAL_HISTORY: HistoryRecord[] = [
+  {
+    id: 'HIST-104',
+    title: 'Talaq-e-Tafweez: Clause 18 of Nikahnama Explained',
+    transcript: 'Talaq-e-Tafweez par aik awareness post tayyar karo Facebook aur Insta pe',
+    platform: 'both',
+    format: 'post',
+    timestamp: 'Yesterday at 5:30 PM',
+    status: 'Published',
+    engagement: '14.2K views · 840 shares',
+    captionExcerpt: 'Clause 18 grants the wife the unconditional right to dissolve marriage without surrendering dower...',
+  },
+  {
+    id: 'HIST-103',
+    title: 'Khula Execution Timelines & Family Courts Act 1964',
+    transcript: 'Khula decree ki timeline par reel banao',
+    platform: 'instagram',
+    format: 'reel',
+    timestamp: '3 days ago',
+    status: 'Published',
+    engagement: '38.5K views · 2.1K saves',
+    captionExcerpt: 'Under Section 10(4) of the Family Courts Act 1964, reconciliation failure leads to an immediate decree...',
+  },
+  {
+    id: 'HIST-102',
+    title: 'Interim Custody & Guardian Court Evidentiary Checklist',
+    transcript: 'Child custody petition interim maintenance post for Facebook',
+    platform: 'facebook',
+    format: 'post',
+    timestamp: '5 days ago',
+    status: 'Published',
+    engagement: '9.8K views · 410 shares',
+    captionExcerpt: 'Welfare of the minor remains paramount. Guardian Court guidelines for interim visitation schedules...',
+  },
+  {
+    id: 'HIST-101',
+    title: 'Maintenance Arrears: Attachment of Property Decrees',
+    transcript: 'Maintenance orders execution schedule post',
+    platform: 'both',
+    format: 'post',
+    timestamp: 'Last week',
+    status: 'Scheduled',
+    engagement: 'Scheduled for Friday 6:00 PM',
+    captionExcerpt: 'Execution of maintenance decrees through arrest warrants and immovable property attachment...',
+  },
+];
+
+export const AGENT_CHARACTERS: AgentCharacter[] = [
+  {
+    id: 'researcher',
+    name: 'Hamza',
+    title: 'Legal Researcher',
+    deskX: 60,
+    deskY: 85,
+    task: 'Checking the topic',
+    activeBubbles: [
+      'Verifying Family Courts Act 1964',
+      'Checking Lahore HC precedents',
+      'Cross-referencing Section 10(4)',
+      'Fact-checking procedural timeline',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: true,
+    isComplete: false,
+    color: '#3FB68B',
+  },
+  {
+    id: 'writer',
+    name: 'Tariq',
+    title: 'Senior Legal Copywriter',
+    deskX: 190,
+    deskY: 85,
+    task: 'Drafting caption',
+    activeBubbles: [
+      'Framing dignified legal hook',
+      'Writing plain English advice',
+      'Structuring procedural steps',
+      'Polishing advocate tone',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: false,
+    isComplete: false,
+    color: '#C8A24A',
+  },
+  {
+    id: 'designer',
+    name: 'Bilal',
+    title: 'Chambers Graphic Designer',
+    deskX: 320,
+    deskY: 85,
+    task: 'Creating the graphic',
+    activeBubbles: [
+      'Typesetting Cormorant quote card',
+      'Aligning gold borders & seals',
+      'Rendering high-contrast slides',
+      'Exporting 1080x1350 editorial format',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: false,
+    isComplete: false,
+    color: '#E0A93B',
+  },
+  {
+    id: 'video_editor',
+    name: 'Zain',
+    title: 'Motion & Reel Editor',
+    deskX: 450,
+    deskY: 85,
+    task: 'Cutting the reel',
+    activeBubbles: [
+      'Trimming 9:16 vertical hook',
+      'Rendering dynamic kinetic captions',
+      'Balancing legal pacing & transitions',
+      'Rendering 60s reel master',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: false,
+    isComplete: false,
+    color: '#9381FF',
+  },
+  {
+    id: 'compliance',
+    name: 'Amina',
+    title: 'Bar Council Compliance Officer',
+    deskX: 580,
+    deskY: 85,
+    task: 'Checking professional advertising rules',
+    activeBubbles: [
+      'Reviewing Bar Council Canons of Ethics',
+      'Confirming public awareness exemption',
+      'Verifying absence of fee solicitation',
+      'Stamp of professional compliance verified',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: false,
+    isComplete: false,
+    color: '#3FB68B',
+  },
+  {
+    id: 'publisher',
+    name: 'Faisal',
+    title: 'Publishing Specialist',
+    deskX: 710,
+    deskY: 85,
+    task: 'Preparing to publish',
+    activeBubbles: [
+      'Connecting Meta Graph API endpoint',
+      'Encoding platform aspect tags',
+      'Generating search keywords',
+      'Awaiting advocate final sign-off',
+    ],
+    currentBubbleIndex: 0,
+    isWorking: false,
+    isComplete: false,
+    color: '#C8A24A',
+  },
+];
+
+export const CHIEF_OF_STAFF_THOUGHTS = [
+  'Researcher Hamza has confirmed the statutory references under Section 10(4).',
+  'Writer Tariq is translating the legal procedure into clear, reassuring public advisory language.',
+  'Designer Bilal is polishing the typography in your official chambers palette.',
+  'Compliance Officer Amina has confirmed this post adheres to Punjab Bar Council publicity canons.',
+  'Video Editor Zain has finalized the reel timings. Everything is almost ready for your review, sir.',
+];
+
+/**
+ * Intelligent topic & intent extractor from spoken/typed command
+ */
+export function parseSpokenCommand(command: string): {
+  platform: PlatformChoice;
+  format: FormatChoice;
+  topic: string;
+  avatarReply: string;
+} {
+  const lower = command.toLowerCase();
+
+  // Platform detection
+  let platform: PlatformChoice = 'both';
+  if ((lower.includes('insta') || lower.includes('instagram')) && !(lower.includes('facebook') || lower.includes('fb'))) {
+    platform = 'instagram';
+  } else if ((lower.includes('facebook') || lower.includes('fb')) && !(lower.includes('insta') || lower.includes('instagram'))) {
+    platform = 'facebook';
+  } else if (lower.includes('both') || lower.includes('dono') || lower.includes('donu') || (lower.includes('instagram') && lower.includes('facebook'))) {
+    platform = 'both';
+  }
+
+  // Format detection
+  let format: FormatChoice = 'reel';
+  if (lower.includes('reel') && (lower.includes('post') || lower.includes('both') || lower.includes('dono'))) {
+    format = 'both';
+  } else if (lower.includes('reel') || lower.includes('video')) {
+    format = 'reel';
+  } else if (lower.includes('post') || lower.includes('graphic') || lower.includes('photo') || lower.includes('card')) {
+    format = 'post';
+  }
+
+  // Topic detection
+  let topic = 'Khula Decrees & Procedure under Family Courts Act';
+  if (lower.includes('khula') || lower.includes('khulah')) {
+    topic = 'Khula Decrees & Procedure under Family Courts Act 1964';
+  } else if (lower.includes('custody') || lower.includes('bachay') || lower.includes('guardian')) {
+    topic = 'Child Custody & Visitation Rights in Guardian Courts';
+  } else if (lower.includes('tafweez') || lower.includes('clause 18') || lower.includes('talaq')) {
+    topic = 'Talaq-e-Tafweez: The Delegated Right of Divorce';
+  } else if (lower.includes('maintenance') || lower.includes('kharja') || lower.includes('kharcha')) {
+    topic = 'Interim Maintenance & Recovery of Arrears in Family Court';
+  } else if (lower.includes('dower') || lower.includes('haq mehr') || lower.includes('mehr')) {
+    topic = 'Recovery of Dower (Haq Mehr) and Dowry Articles';
+  } else if (command.trim().length > 0) {
+    // Clean up command for title
+    topic = command.replace(/(instagram|facebook|dono|pe|aik|banao|reel|post|aur|karo)/gi, '').trim();
+    if (topic.length < 3) {
+      topic = 'Family Law Advisory & Legal Awareness';
+    } else {
+      topic = topic.charAt(0).toUpperCase() + topic.slice(1);
+    }
+  }
+
+  // Conversational response from the Chief of Staff
+  const formatText = format === 'both' ? 'a post and reel' : `a ${format}`;
+  const platformText = platform === 'both' ? 'Instagram and Facebook' : platform === 'instagram' ? 'Instagram' : 'Facebook';
+  const avatarReply = `Understood, Rana Sahib. I have drafted ${formatText} on "${topic}" for ${platformText}. Please review and approve.`;
+
+  return {
+    platform,
+    format,
+    topic,
+    avatarReply,
+  };
+}
+
+export function generateMockJob(
+  transcript: string,
+  platform: PlatformChoice,
+  format: FormatChoice,
+  topic: string,
+  schedule: ScheduleChoice
+): SocialJob {
+  const isReel = format === 'reel' || format === 'both';
+  
+  return {
+    id: `JOB-${Date.now().toString().slice(-4)}`,
+    transcript,
+    detectedTopic: topic,
+    avatarReply: `I have prepared the publication draft for "${topic}". All Bar Council advertising guidelines have been strictly complied with.`,
+    platform,
+    format,
+    schedule,
+    progress: 0,
+    activeAgentIndex: 0,
+    caption: `⚖️ LEGAL AWARENESS: ${topic.toUpperCase()}
+
+A common misconception among families is that obtaining a decree requires years of protracted litigation. 
+
+Under Section 10(4) of the Family Courts Act 1964, when pre-trial reconciliation fails between the parties, the learned Family Judge has a mandatory statutory obligation to pass a decree forthwith.
+
+Key points to remember:
+1. Reconciliation proceedings cannot be prolonged indefinitely.
+2. The decree is conclusive on the same day if reconciliation fails.
+3. Claims for dower, interim maintenance, and child visitation proceed independently without impeding the decree.
+
+Consult our chambers for certified statutory procedures.
+
+Advocate Rana Shujha
+Senior Family Law Advocate
+High Court Bar Association, Lahore
+📍 Chambers: 4-Turner Road, Near High Court, Lahore`,
+    hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujhaAdvocate'],
+    statuteReference: 'Family Courts Act 1964, Section 10(4)',
+    previewGraphic: {
+      title: topic,
+      subtitle: 'Statutory Procedure & Rights Under Law',
+      points: [
+        'Mandatory decree on reconciliation failure',
+        'Independent preservation of maintenance claims',
+        'Certified compliance with Punjab Family Rules',
+      ],
+      courtCitation: 'PLD 2021 SC 429 · Lahore High Court',
+      barRegPassed: true,
+    },
+  };
+}

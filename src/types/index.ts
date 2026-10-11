@@ -1,0 +1,75 @@
+export type OrbState =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'working'
+  | 'speaking'
+  | 'done';
+
+export type PlatformChoice = 'instagram' | 'facebook' | 'both';
+export type FormatChoice = 'post' | 'reel' | 'both';
+export type ScheduleChoice = 'now' | 'evening' | 'pick_time';
+export type LanguageMode = 'auto' | 'urdu' | 'english';
+
+export type AgentRole =
+  | 'researcher'
+  | 'writer'
+  | 'designer'
+  | 'video_editor'
+  | 'compliance'
+  | 'publisher';
+
+export interface AgentCharacter {
+  id: AgentRole;
+  name: string;
+  title: string;
+  deskX: number;
+  deskY: number;
+  task: string;
+  activeBubbles: string[];
+  currentBubbleIndex: number;
+  isWorking: boolean;
+  isComplete: boolean;
+  color: string;
+}
+
+export interface SocialJob {
+  id: string;
+  transcript: string;
+  detectedTopic: string;
+  avatarReply: string;
+  platform: PlatformChoice;
+  format: FormatChoice;
+  schedule: ScheduleChoice;
+  scheduledTimeText?: string;
+  progress: number;
+  activeAgentIndex: number;
+  caption: string;
+  hashtags: string[];
+  statuteReference: string;
+  publishedAt?: string;
+  previewGraphic: {
+    title: string;
+    subtitle: string;
+    points: string[];
+    courtCitation: string;
+    barRegPassed: boolean;
+  };
+  metrics?: {
+    views?: string;
+    shares?: string;
+    saves?: string;
+  };
+}
+
+export interface HistoryRecord {
+  id: string;
+  title: string;
+  transcript: string;
+  platform: PlatformChoice;
+  format: FormatChoice;
+  timestamp: string;
+  status: 'Published' | 'Scheduled' | 'Draft';
+  engagement: string;
+  captionExcerpt: string;
+}
