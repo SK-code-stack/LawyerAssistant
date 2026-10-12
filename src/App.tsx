@@ -27,7 +27,6 @@ import { PreviewModal } from './components/PreviewModal';
 import { CommandBar } from './components/CommandBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { ErrorBanner } from './components/ErrorBanner';
-import { CommandHub } from './components/CommandHub';
 
 export function App() {
   // Main state machine
@@ -270,44 +269,6 @@ export function App() {
     setOrbState('idle');
   };
 
-  const handleLaunchCampaignFromDeck = (params: {
-    topic: string;
-    platform: PlatformChoice;
-    format: FormatChoice;
-  }) => {
-    setOrbState('thinking');
-    setTimeout(() => {
-      const job = generateMockJob(
-        params.topic,
-        params.platform,
-        params.format,
-        params.topic,
-        'now'
-      );
-      setActiveJob(job);
-      setOrbState('speaking');
-      voiceService.speak(job.avatarReply, () => {
-        setOrbState('idle');
-      });
-      setShowConfirmation(true);
-    }, 400);
-  };
-
-  const handleOpenLiveWorkroom = () => {
-    const job = generateMockJob(
-      'Khula Decree & Court Procedures',
-      'both',
-      'reel',
-      'Khula Decree & Court Procedures',
-      'now'
-    );
-    setActiveJob(job);
-    setShowConfirmation(false);
-    setShowPreview(false);
-    setShowWorkFloor(true);
-    setOrbState('working');
-  };
-
   const handleSelectHistoryRecord = (record: HistoryRecord) => {
     const job = generateMockJob(
       record.transcript,
@@ -324,7 +285,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden pb-28">
+    <div className="min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden pb-36 sm:pb-32">
       {/* 1. Dignified Law-Firm Header */}
       <Header
         onOpenHistory={() => setIsHistoryOpen(true)}
@@ -332,7 +293,7 @@ export function App() {
       />
 
       {/* Main Single Centered Column */}
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 flex flex-col items-center">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 flex flex-col items-center">
         {/* Error / System Banner */}
         {errorState && (
           <ErrorBanner
@@ -346,13 +307,13 @@ export function App() {
           />
         )}
 
-        {/* 2. Hero Avatar Orb */}
+        {/* 2. Hero Avatar Orb (Always visible on mobile & desktop with smooth compact transition) */}
         <section
           aria-label="Chief of Staff Avatar"
           className={`w-full flex justify-center transition-all ${
             showConfirmation || showWorkFloor || showPreview
-              ? 'hidden sm:flex mb-2 sm:mb-3'
-              : 'mb-6'
+              ? 'mb-2 sm:mb-4'
+              : 'my-6 sm:my-10'
           }`}
         >
           <AvatarOrb
@@ -374,16 +335,7 @@ export function App() {
           />
         </section>
 
-        {/* 3. Social Media Command Hub & Tiny Office Agents Showcase (Visible on Home Desk) */}
-        {!showConfirmation && !showWorkFloor && !showPreview && orbState !== 'listening' && (
-          <CommandHub
-            onLaunchCampaign={handleLaunchCampaignFromDeck}
-            onOpenLiveWorkroom={handleOpenLiveWorkroom}
-            onOpenHistory={() => setIsHistoryOpen(true)}
-          />
-        )}
-
-        {/* 4. Confirmation Card (Step 2) */}
+        {/* 3. Confirmation Card (Step 2) */}
         <AnimatePresence mode="wait">
           {showConfirmation && activeJob && (
             <motion.section

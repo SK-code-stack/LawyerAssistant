@@ -257,26 +257,6 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 </div>
               )}
 
-              {/* Quick Action Bar under mockup on mobile */}
-              <div className="lg:hidden mt-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onMakeDifferent}
-                  className="px-3 py-2 rounded-xl border border-white/10 bg-[#16223A] text-xs text-[#9AA4B8] hover:text-[#F3EEE3]"
-                >
-                  Change
-                </button>
-                <button
-                  type="button"
-                  onClick={triggerPublish}
-                  disabled={isPublishing}
-                  className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_15px_rgba(200,162,74,0.3)] flex items-center justify-center space-x-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Publish now</span>
-                </button>
-              </div>
-
               {/* Facebook Styling */}
               {activePlatformTab === 'facebook' && (
                 <div className="bg-[#0A1020] rounded-[24px] overflow-hidden border border-white/[0.06] text-[#F3EEE3]">
@@ -335,6 +315,26 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Quick Action Bar under mockup on mobile */}
+              <div className="lg:hidden mt-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onMakeDifferent}
+                  className="px-3 py-2.5 rounded-xl border border-white/10 bg-[#16223A] text-xs text-[#9AA4B8] hover:text-[#F3EEE3]"
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerPublish}
+                  disabled={isPublishing}
+                  className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_15px_rgba(200,162,74,0.3)] flex items-center justify-center space-x-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Publish now</span>
+                </button>
+              </div>
             </div>
           </div>
 
