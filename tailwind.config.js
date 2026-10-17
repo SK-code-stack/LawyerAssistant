@@ -37,6 +37,24 @@ export default {
           muted: "#9AA4B8",
           faint: "#647087",
         },
+        teal: {
+          DEFAULT: "#5FD0C4",
+          muted: "rgba(95, 208, 196, 0.15)",
+        },
+        cyan: {
+          DEFAULT: "#4DE3FF",
+          electric: "#4DE3FF",
+          muted: "rgba(77, 227, 255, 0.15)",
+        },
+        iceBlue: {
+          DEFAULT: "#7FB5FF",
+          muted: "rgba(127, 181, 255, 0.15)",
+        },
+        violet: {
+          DEFAULT: "#8B7CFF",
+          soft: "#8B7CFF",
+          muted: "rgba(139, 124, 255, 0.15)",
+        },
       },
       fontFamily: {
         serif: ["'Cormorant Garamond'", "Georgia", "serif"],

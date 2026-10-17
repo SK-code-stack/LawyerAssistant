@@ -25,6 +25,10 @@ export const THEME = {
       emeraldMuted: 'rgba(63, 182, 139, 0.15)',
       amber: '#E0A93B',
       amberMuted: 'rgba(224, 169, 59, 0.15)',
+      cyan: '#4DE3FF',
+      cyanMuted: 'rgba(77, 227, 255, 0.15)',
+      iceBlue: '#7FB5FF',
+      violet: '#8B7CFF',
     },
     text: {
       ivory: '#F3EEE3',
