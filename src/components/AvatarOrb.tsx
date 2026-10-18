@@ -228,10 +228,10 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                     )}
                   </div>
 
-                  {/* Transcript Text Body: Dynamic RTL for Urdu script, LTR for English/Roman Urdu */}
+                  {/* Transcript Text Body: ONLY displays the spoken voice */}
                   <div
                     dir={isUrdu ? 'rtl' : 'ltr'}
-                    className={`min-h-[40px] flex items-center justify-center text-center px-1 sm:px-2 ${
+                    className={`min-h-[44px] flex items-center justify-center text-center px-1 sm:px-2 ${
                       isUrdu ? 'font-serif' : 'font-sans'
                     }`}
                   >
@@ -240,7 +240,7 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                         aria-live="polite"
                         className={`text-[#F3EEE3] break-words ${
                           isUrdu
-                            ? 'text-base sm:text-lg leading-relaxed sm:leading-loose text-[#DFBE6E] font-medium'
+                            ? 'text-base sm:text-xl leading-relaxed sm:leading-loose text-[#DFBE6E] font-medium'
                             : 'text-sm sm:text-base leading-relaxed font-medium'
                         }`}
                         style={
@@ -252,16 +252,10 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                         &ldquo;{transcript}&rdquo;
                       </p>
                     ) : (
-                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/80 italic leading-relaxed text-center">
-                        Speaking in Roman Urdu, English, or <bdi dir="rtl" className="not-italic font-serif text-[#DFBE6E]">اردو</bdi>... Continuous listening active. Pauses are ignored.
+                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/70 italic leading-relaxed text-center">
+                        Listening... Speak in English, Roman Urdu, or <bdi dir="rtl" className="not-italic font-serif text-[#DFBE6E]">اردو</bdi>
                       </p>
                     )}
-                  </div>
-
-                  {/* Patient Listening Reminder Footer */}
-                  <div className="mt-2 pt-1.5 border-t border-white/[0.06] flex items-center justify-between text-[10px] sm:text-[11px] text-[#9AA4B8]">
-                    <span>Silence will not cut you off. Pauses are ignored.</span>
-                    <span className="text-[#4DE3FF] font-medium">Tap orb to submit</span>
                   </div>
                 </div>
               );

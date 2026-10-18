@@ -90,49 +90,16 @@ class VoiceManager {
     this.fullTranscript = '';
     this.isListeningActive = true;
 
-    // 1. Setup Audio Volume Analyser via Web Audio
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        this.micStream = stream;
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioCtx) {
-          this.audioContext = new AudioCtx();
-          const source = this.audioContext.createMediaStreamSource(stream);
-          this.analyser = this.audioContext.createAnalyser();
-          this.analyser.fftSize = 64;
-          source.connect(this.analyser);
+    // Start organic responsive breathing volume animation for HUD/Orb
+    this.startSimulatedVolume();
 
-          const pcmData = new Uint8Array(this.analyser.frequencyBinCount);
-          const updateVolume = () => {
-            if (!this.isListeningActive || !this.analyser) return;
-            this.analyser.getByteFrequencyData(pcmData);
-            let sum = 0;
-            for (let i = 0; i < pcmData.length; i++) {
-              sum += pcmData[i];
-            }
-            const avg = sum / pcmData.length;
-            const normalized = Math.min(1, Math.max(0, avg / 128));
-            this.callbacks?.onVolumeChange(normalized);
-            this.animFrameId = requestAnimationFrame(updateVolume);
-          };
-          updateVolume();
-        }
-      }
-    } catch (err: any) {
-      console.warn('Microphone stream access error or permission denied:', err);
-      // Fallback: animate simulated breathing volume so UI remains active
-      this.startSimulatedVolume();
-    }
-
-    // 2. Setup Web Speech Recognition
+    // Setup Web Speech Recognition
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
       console.warn('Speech recognition not available natively. Activating mobile listening fallback.');
       this.callbacks.onStateChange('listening');
-      this.startSimulatedVolume();
       this.resetSilenceTimer();
       return true;
     }
@@ -142,15 +109,14 @@ class VoiceManager {
       // CRITICAL: continuous = true ensures silence does not end recording
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
+      this.recognition.maxAlternatives = 1;
 
       // Set recognition language
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
-      } else if (mode === 'english') {
-        this.recognition.lang = 'en-US';
       } else {
-        // Auto: en-PK accurately transcribes Pakistani English accents
-        this.recognition.lang = 'en-PK';
+        // 'en-US' captures English and Roman Urdu phonetics without server dropping
+        this.recognition.lang = 'en-US';
       }
 
       this.recognition.onstart = () => {
@@ -160,23 +126,26 @@ class VoiceManager {
 
       this.recognition.onresult = (event: any) => {
         this.resetSilenceTimer();
+        let fullTranscript = '';
         let interim = '';
-        let finalSegment = '';
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalSegment += event.results[i][0].transcript + ' ';
-          } else {
-            interim += event.results[i][0].transcript;
+        for (let i = 0; i < event.results.length; ++i) {
+          const res = event.results[i];
+          if (res && res[0]) {
+            if (res.isFinal) {
+              fullTranscript += res[0].transcript + ' ';
+            } else {
+              interim += res[0].transcript;
+            }
           }
         }
 
-        if (finalSegment) {
-          this.fullTranscript += finalSegment;
+        const currentDisplay = (fullTranscript + ' ' + interim).trim();
+        if (currentDisplay) {
+          this.fullTranscript = fullTranscript.trim() || currentDisplay;
+          this.callbacks?.onInterimResult(currentDisplay);
+          this.callbacks?.onFinalResult(this.fullTranscript);
         }
-
-        const currentDisplay = (this.fullTranscript + ' ' + interim).trim();
-        this.callbacks?.onInterimResult(currentDisplay);
       };
 
       this.recognition.onerror = (event: any) => {
@@ -185,7 +154,6 @@ class VoiceManager {
           return;
         }
         console.warn('Speech recognition notice:', event.error);
-        // Continue listening with volume feedback
         this.startSimulatedVolume();
       };
 
@@ -203,14 +171,12 @@ class VoiceManager {
       try {
         this.recognition.start();
       } catch (err) {
-        console.warn('Recognition start exception, using volume simulation:', err);
-        this.startSimulatedVolume();
+        console.warn('Recognition start exception, volume active:', err);
       }
       return true;
     } catch (e: any) {
       console.warn('Speech recognition setup exception, fallback active:', e);
       this.callbacks.onStateChange('listening');
-      this.startSimulatedVolume();
       this.resetSilenceTimer();
       return true;
     }
@@ -285,10 +251,8 @@ class VoiceManager {
     if (this.recognition && this.isListeningActive) {
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
-      } else if (mode === 'english') {
-        this.recognition.lang = 'en-US';
       } else {
-        this.recognition.lang = 'en-PK';
+        this.recognition.lang = 'en-US';
       }
     }
   }
