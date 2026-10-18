@@ -77,9 +77,13 @@ class VoiceManager {
     }
   }
 
+  private persistedTranscript = '';
+  private currentSessionFinal = '';
+
   /**
    * Starts listening in CONTINUOUS mode.
    * Crucial rule: Never cuts off on pauses/silence!
+   * Picks up English, Roman Urdu (en-PK), and Urdu script (ur-PK).
    */
   public async startListening(
     mode: LanguageMode,
@@ -88,6 +92,8 @@ class VoiceManager {
     this.callbacks = callbacks;
     this.currentLanguageMode = mode;
     this.fullTranscript = '';
+    this.persistedTranscript = '';
+    this.currentSessionFinal = '';
     this.isListeningActive = true;
 
     // Start organic responsive breathing volume animation for HUD/Orb
@@ -98,7 +104,7 @@ class VoiceManager {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      console.warn('Speech recognition not available natively. Activating mobile listening fallback.');
+      console.warn('Speech recognition not available natively. Voice fallback active.');
       this.callbacks.onStateChange('listening');
       this.resetSilenceTimer();
       return true;
@@ -106,17 +112,18 @@ class VoiceManager {
 
     try {
       this.recognition = new SpeechRecognition();
-      // CRITICAL: continuous = true ensures silence does not end recording
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
       this.recognition.maxAlternatives = 1;
 
-      // Set recognition language
+      // ur-PK for Urdu script; en-PK handles Pakistani English & Roman Urdu phonetics without dropping
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
+      } else if (mode === 'english') {
+        this.recognition.lang = 'en-PK';
       } else {
-        // 'en-US' captures English and Roman Urdu phonetics without server dropping
-        this.recognition.lang = 'en-US';
+        // Auto mode: en-PK accurately transcribes Pakistani English and Roman Urdu phonetics
+        this.recognition.lang = 'en-PK';
       }
 
       this.recognition.onstart = () => {
@@ -124,54 +131,83 @@ class VoiceManager {
         this.resetSilenceTimer();
       };
 
+      this.recognition.onsoundstart = () => {
+        this.callbacks?.onVolumeChange(0.65);
+      };
+
+      this.recognition.onspeechstart = () => {
+        this.callbacks?.onVolumeChange(0.85);
+      };
+
       this.recognition.onresult = (event: any) => {
         this.resetSilenceTimer();
-        let fullTranscript = '';
+        this.callbacks?.onVolumeChange(0.9);
+
+        let sessionFinal = '';
         let interim = '';
 
         for (let i = 0; i < event.results.length; ++i) {
           const res = event.results[i];
           if (res && res[0]) {
             if (res.isFinal) {
-              fullTranscript += res[0].transcript + ' ';
+              sessionFinal += res[0].transcript + ' ';
             } else {
               interim += res[0].transcript;
             }
           }
         }
 
-        const currentDisplay = (fullTranscript + ' ' + interim).trim();
+        this.currentSessionFinal = sessionFinal.trim();
+        const base = this.persistedTranscript ? this.persistedTranscript + ' ' : '';
+        const currentDisplay = (base + sessionFinal + (interim ? ' ' + interim : '')).trim();
+
         if (currentDisplay) {
-          this.fullTranscript = fullTranscript.trim() || currentDisplay;
+          this.fullTranscript = currentDisplay;
           this.callbacks?.onInterimResult(currentDisplay);
           this.callbacks?.onFinalResult(this.fullTranscript);
         }
       };
 
       this.recognition.onerror = (event: any) => {
-        // Ignore "no-speech" errors because the advocate pauses to think/sip water!
         if (event.error === 'no-speech') {
           return;
         }
         console.warn('Speech recognition notice:', event.error);
-        this.startSimulatedVolume();
+        if (event.error === 'not-allowed') {
+          this.callbacks?.onError('Microphone permission was denied. Please allow microphone access in your browser.');
+        } else if (event.error === 'network') {
+          console.warn('Network issue reaching Google Speech API. Tap suggested phrase or type command.');
+        }
       };
 
       this.recognition.onend = () => {
-        // If still flagged as listening active, restart it immediately so continuous recording persists!
-        if (this.isListeningActive && this.recognition) {
-          try {
-            this.recognition.start();
-          } catch (e) {
-            // Already started or restarting
-          }
+        // Accumulate final words from this session before restart so pauses never erase text
+        if (this.currentSessionFinal) {
+          this.persistedTranscript = (
+            (this.persistedTranscript ? this.persistedTranscript + ' ' : '') +
+            this.currentSessionFinal
+          ).trim();
+          this.currentSessionFinal = '';
+        }
+
+        // Restart with slight delay to prevent Chrome InvalidStateError
+        if (this.isListeningActive) {
+          setTimeout(() => {
+            if (this.isListeningActive && this.recognition) {
+              try {
+                this.recognition.start();
+              } catch (e) {
+                // Active or restarting
+              }
+            }
+          }, 150);
         }
       };
 
       try {
         this.recognition.start();
       } catch (err) {
-        console.warn('Recognition start exception, volume active:', err);
+        console.warn('Recognition start notice:', err);
       }
       return true;
     } catch (e: any) {
@@ -199,7 +235,7 @@ class VoiceManager {
     if (this.silenceTimer) clearTimeout(this.silenceTimer);
     this.callbacks?.onSilenceNotice?.(false);
 
-    // After 10s of total silence, show gentle non-blocking indicator: "Still listening, tap when you are done"
+    // After 10s of silence, gentle non-blocking indicator
     this.silenceTimer = setTimeout(() => {
       if (this.isListeningActive) {
         this.callbacks?.onSilenceNotice?.(true);
@@ -234,7 +270,7 @@ class VoiceManager {
       this.audioContext = null;
     }
 
-    const transcript = this.fullTranscript.trim();
+    const transcript = (this.fullTranscript || this.persistedTranscript).trim();
     this.callbacks?.onStateChange('idle');
     this.callbacks?.onFinalResult(transcript);
     return transcript;
@@ -242,6 +278,7 @@ class VoiceManager {
 
   public setTranscript(text: string) {
     this.fullTranscript = text;
+    this.persistedTranscript = text;
     this.callbacks?.onInterimResult(text);
     this.callbacks?.onFinalResult(text);
   }
@@ -251,14 +288,17 @@ class VoiceManager {
     if (this.recognition && this.isListeningActive) {
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
+      } else if (mode === 'english') {
+        this.recognition.lang = 'en-PK';
       } else {
-        this.recognition.lang = 'en-US';
+        this.recognition.lang = 'en-PK';
       }
     }
   }
 
   public cancelListening() {
     this.fullTranscript = '';
+    this.persistedTranscript = '';
     this.stopListening();
   }
 }

@@ -340,6 +340,8 @@ export function App() {
             transcript={transcript}
             isSilentWarning={isSilentWarning}
             compact={showConfirmation || showWorkFloor || showPreview}
+            languageMode={languageMode}
+            onLanguageChange={handleLanguageChange}
             onTap={() => {
               if (orbState === 'idle') {
                 handleStartListening();

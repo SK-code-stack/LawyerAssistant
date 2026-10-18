@@ -192,6 +192,71 @@ export const CHIEF_OF_STAFF_THOUGHTS = [
 /**
  * Intelligent topic & intent extractor from spoken/typed command
  */
+export function isUrduScript(text: string): boolean {
+  return /[\u0600-\u06FF]/.test(text);
+}
+
+/**
+ * Real-time bidirectional legal command translation
+ * English / Roman Urdu -> Formal Urdu script
+ * Urdu script -> Formal English legal advisory command
+ */
+export function translateLegalCommand(text: string): { translation: string; targetLang: 'urdu' | 'english' } {
+  if (!text || !text.trim()) return { translation: '', targetLang: 'urdu' };
+  const lower = text.toLowerCase().trim();
+  const hasUrdu = isUrduScript(text);
+
+  // Platform detection
+  const hasInsta = lower.includes('insta') || lower.includes('instagram') || text.includes('انسٹا') || text.includes('انسٹاگرام');
+  const hasFb = lower.includes('facebook') || lower.includes('fb') || text.includes('فیس بک') || text.includes('فیسبک');
+  const hasBoth = (hasInsta && hasFb) || lower.includes('dono') || lower.includes('both') || lower.includes('donu') || text.includes('دونوں') || text.includes('دونو');
+
+  const platformEn = hasBoth ? 'Instagram and Facebook' : hasInsta ? 'Instagram' : hasFb ? 'Facebook' : 'Instagram and Facebook';
+  const platformUr = hasBoth ? 'انسٹاگرام اور فیس بک دونوں' : hasInsta ? 'انسٹاگرام' : hasFb ? 'فیس بک' : 'انسٹاگرام اور فیس بک';
+
+  // Format detection
+  const hasReel = lower.includes('reel') || lower.includes('video') || text.includes('ریل') || text.includes('ویڈیو');
+  const hasPost = lower.includes('post') || lower.includes('graphic') || lower.includes('photo') || lower.includes('card') || text.includes('پوسٹ') || text.includes('تصویر') || text.includes('بینر');
+  const formatEn = (hasReel && hasPost) ? '60s reel and awareness post' : hasPost ? 'awareness post' : '60-second awareness reel';
+  const formatUr = (hasReel && hasPost) ? 'ریل اور معلوماتی پوسٹ' : hasPost ? 'معلوماتی پوسٹ' : '60 سیکنڈ آگاہی ریل';
+
+  // Topic detection
+  let topicEn = 'Family Courts Act legal guidelines';
+  let topicUr = 'فیملی کورٹ کے قانونی ضوابط';
+
+  if (lower.includes('khula') || lower.includes('khulah') || text.includes('خلع')) {
+    topicEn = 'Khula decrees & procedural timelines under Family Courts Act 1964';
+    topicUr = 'فیملی کورٹس ایکٹ 1964 کے تحت خلع کی ڈگری اور عدالتی طریقہ کار';
+  } else if (lower.includes('custody') || lower.includes('bachay') || lower.includes('guardian') || text.includes('کسٹڈی') || text.includes('بچے') || text.includes('بچوں') || text.includes('حضانت') || text.includes('سرپرستی')) {
+    topicEn = 'Child custody & interim visitation rights in Guardian Courts';
+    topicUr = 'گارڈین کورٹ میں بچوں کی عبوری حضانت اور ملاقات کا شیڈول';
+  } else if (lower.includes('tafweez') || lower.includes('clause 18') || lower.includes('talaq') || text.includes('طلاق') || text.includes('تفویض') || text.includes('کلوز 18')) {
+    topicEn = 'Talaq-e-Tafweez: Delegated divorce rights under Nikahnama Clause 18';
+    topicUr = 'نکاح نامہ کلاز 18 کے تحت طلاقِ تفویض کا غیر مشروط حق';
+  } else if (lower.includes('maintenance') || lower.includes('kharja') || lower.includes('kharcha') || text.includes('خرچہ') || text.includes('نان نفقہ') || text.includes('نان ونفقہ')) {
+    topicEn = 'Interim maintenance and property attachment decrees';
+    topicUr = 'نابالغان اور زوجہ کے نان و نفقہ اور جائیداد کی قرقی کے احکامات';
+  } else if (lower.includes('dower') || lower.includes('haq mehr') || lower.includes('mehr') || text.includes('حق مہر') || text.includes('مہر') || text.includes('جہیز')) {
+    topicEn = 'Recovery of prompt dower (Haq Mehr) and bridal articles';
+    topicUr = 'حق مہر معجل اور سامان جہیز کی ڈگری کا قانونی طریقہ کار';
+  } else if (lower.includes('bail') || lower.includes('zamanat') || text.includes('ضمانت') || text.includes('گرفتاری') || text.includes('ایف آئی آر')) {
+    topicEn = 'Pre-arrest bail and Section 498 CrPC procedure';
+    topicUr = 'ضمانت قبل از گرفتاری اور دفعہ 498 ضابطہ فوجداری کے تقاضے';
+  }
+
+  if (hasUrdu) {
+    return {
+      translation: `Create a ${formatEn} on ${topicEn} for ${platformEn}.`,
+      targetLang: 'english',
+    };
+  } else {
+    return {
+      translation: `${platformUr} پر ${topicUr} کے متعلق ${formatUr} تیار کریں۔`,
+      targetLang: 'urdu',
+    };
+  }
+}
+
 export function parseSpokenCommand(command: string): {
   platform: PlatformChoice;
   format: FormatChoice;
@@ -228,7 +293,7 @@ export function parseSpokenCommand(command: string): {
   }
 
   // Topic detection (English, Roman Urdu, and genuine Urdu script)
-  let topic = 'Khula Decrees & Procedure under Family Courts Act';
+  let topic = 'Khula Decrees & Procedure under Family Courts Act 1964';
   if (lower.includes('khula') || lower.includes('khulah') || command.includes('خلع')) {
     topic = 'Khula Decrees & Procedure under Family Courts Act 1964';
   } else if (lower.includes('custody') || lower.includes('bachay') || lower.includes('guardian') || command.includes('کسٹڈی') || command.includes('بچے') || command.includes('بچوں') || command.includes('حضانت') || command.includes('سرپرستی')) {
@@ -238,7 +303,9 @@ export function parseSpokenCommand(command: string): {
   } else if (lower.includes('maintenance') || lower.includes('kharja') || lower.includes('kharcha') || command.includes('خرچہ') || command.includes('نان نفقہ') || command.includes('نان ونفقہ')) {
     topic = 'Interim Maintenance & Recovery of Arrears in Family Court';
   } else if (lower.includes('dower') || lower.includes('haq mehr') || lower.includes('mehr') || command.includes('مہر') || command.includes('حق مہر') || command.includes('جہیز')) {
-    topic = 'Recovery of Dower (Haq Mehr) and Dowry Articles';
+    topic = 'Recovery of Prompt Dower (Haq Mehr) & Dowry Articles';
+  } else if (lower.includes('bail') || lower.includes('zamanat') || command.includes('ضمانت') || command.includes('گرفتاری') || command.includes('ایف آئی آر')) {
+    topic = 'Pre-Arrest Bail Jurisprudence & Section 498 CrPC';
   } else if (command.trim().length > 0) {
     // Clean up command for title
     topic = command.replace(/(instagram|facebook|dono|pe|aik|banao|reel|post|aur|karo|انسٹاگرام|فیس بک|دونوں|پر|پہ|ایک|بنائیں|بناؤ|ریل|پوسٹ|اور|کرو|تیار|کے|لیے|بارے|میں)/gi, '').trim();
