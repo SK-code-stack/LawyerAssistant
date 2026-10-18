@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { OrbState } from '../types';
-import { X } from 'lucide-react';
+import { OrbState, LanguageMode } from '../types';
+import { X, Sparkles } from 'lucide-react';
 import { GlobeCanvas } from './avatar/GlobeCanvas';
 import { HudRings } from './avatar/HudRings';
 import { getOrbPalette } from './avatar/useOrbPalette';
+import { translateLegalCommand, isUrduScript } from '../services/mockData';
 
 export interface AvatarOrbProps {
   state: OrbState;
@@ -14,6 +15,8 @@ export interface AvatarOrbProps {
   onTap: () => void;
   onCancel?: () => void;
   compact?: boolean;
+  languageMode?: LanguageMode;
+  onLanguageChange?: (mode: LanguageMode) => void;
 }
 
 export const AvatarOrb: React.FC<AvatarOrbProps> = ({
@@ -24,6 +27,8 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
   onTap,
   onCancel,
   compact = false,
+  languageMode = 'auto',
+  onLanguageChange,
 }) => {
   const isReducedMotion = useReducedMotion() ?? false;
   const [rippleKey, setRippleKey] = useState<number>(0);
@@ -99,10 +104,12 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
             whileTap={isReducedMotion ? {} : { scale: 0.95 }}
             whileHover={isReducedMotion ? {} : { scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 450, damping: 25 }}
-            className={`relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DE3FF]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0A1020] cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center ${
+            className={`relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DE3FF]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0A1020] cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center transition-all duration-300 ${
               compact
                 ? 'w-14 h-14 sm:w-16 sm:h-16'
-                : 'w-[clamp(170px,44vw,220px)] h-[clamp(170px,44vw,220px)] lg:w-[210px] lg:h-[210px] xl:w-[230px] xl:h-[230px]'
+                : state === 'listening' || state === 'thinking'
+                ? 'w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32'
+                : 'w-[clamp(150px,38vw,190px)] h-[clamp(150px,38vw,190px)] lg:w-[190px] lg:h-[190px]'
             }`}
           >
             {/* Layer 4, 5 & 6: HUD Concentric Rings, Satellites & Conic Rim Shimmer */}
@@ -134,7 +141,7 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
 
       {/* 2. Micro-Greeting & State Caption (hidden in compact mode) */}
       {!compact && (
-        <div className="flex flex-col items-center justify-center mt-2.5 sm:mt-3 space-y-1.5">
+        <div className="flex flex-col items-center justify-center mt-2 sm:mt-2.5 space-y-1">
           {/* Time-Aware Micro-Greeting (Idle only with zero vertical layout shift) */}
           <div
             className="h-4 flex items-center justify-center pointer-events-none"
@@ -193,43 +200,82 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
       <AnimatePresence>
         {!compact && (state === 'listening' || state === 'thinking') && (
           <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ duration: 0.25 }}
-            className="w-full max-w-xl mt-3 sm:mt-4 px-4 z-20"
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.2 }}
+            className="w-full max-w-lg mt-2 sm:mt-2.5 px-3 sm:px-4 z-20"
           >
             {(() => {
-              const isUrdu = /[\u0600-\u06FF]/.test(transcript);
+              const isUrdu = isUrduScript(transcript);
+              const { translation, targetLang } = translateLegalCommand(transcript);
+
               return (
-                <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-xl p-3.5 sm:p-4 relative backdrop-blur-md">
-                  {/* Header with status & Cancel button */}
+                <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_12px_32px_rgba(0,0,0,0.6)] rounded-xl p-3 sm:p-3.5 relative backdrop-blur-md">
+                  {/* Header with status, language mode switch & Cancel button */}
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.08]">
                     <div className="flex items-center space-x-1.5 min-w-0 pr-2">
                       <span className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${isUrdu ? 'bg-[#3FB68B] shadow-[0_0_6px_#3FB68B]' : 'bg-[#E0A93B] shadow-[0_0_6px_#E0A93B]'}`} />
                       <span className="text-[10px] sm:text-[11px] uppercase tracking-wider font-semibold text-[#DFBE6E] truncate">
-                        {isUrdu ? 'اردو صوتی ٹرانسکرپٹ (Live Urdu Script)' : 'Live English Transcript'}
+                        {isUrdu ? 'اردو صوتی ٹرانسکرپٹ (Live Urdu Script)' : 'Live English / Roman Urdu Transcript'}
                       </span>
                     </div>
-                    {onCancel && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCancel();
-                        }}
-                        type="button"
-                        className="text-xs text-[#9AA4B8] hover:text-[#F3EEE3] flex items-center space-x-1 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors focus:outline-none focus:ring-1 focus:ring-[#4DE3FF]/50"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Cancel</span>
-                      </button>
-                    )}
+
+                    <div className="flex items-center space-x-2 shrink-0">
+                      {/* In-box fast language switcher */}
+                      {onLanguageChange && (
+                        <div className="flex items-center bg-[#0A1020] border border-white/[0.08] rounded-lg p-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLanguageChange('auto');
+                            }}
+                            className={`px-1.5 py-0.5 rounded font-medium transition-colors ${
+                              languageMode !== 'urdu'
+                                ? 'bg-[#16223A] text-[#C8A24A] font-semibold border border-[#C8A24A]/30'
+                                : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                            }`}
+                          >
+                            Roman / EN
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onLanguageChange('urdu');
+                            }}
+                            className={`px-1.5 py-0.5 rounded font-serif transition-colors ${
+                              languageMode === 'urdu'
+                                ? 'bg-[#16223A] text-[#C8A24A] font-semibold border border-[#C8A24A]/30'
+                                : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                            }`}
+                          >
+                            اردو
+                          </button>
+                        </div>
+                      )}
+
+                      {onCancel && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCancel();
+                          }}
+                          type="button"
+                          className="text-xs text-[#9AA4B8] hover:text-[#F3EEE3] flex items-center space-x-1 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors focus:outline-none focus:ring-1 focus:ring-[#4DE3FF]/50"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Cancel</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Transcript Text Body: Dynamic RTL for Urdu script, LTR for English */}
+                  {/* Transcript Text Body: Spoken voice */}
                   <div
                     dir={isUrdu ? 'rtl' : 'ltr'}
-                    className={`min-h-[44px] flex items-center justify-center text-center px-1 sm:px-2 ${
+                    className={`min-h-[40px] flex items-center justify-center text-center px-1 sm:px-2 ${
                       isUrdu ? 'font-serif' : 'font-sans'
                     }`}
                   >
@@ -238,7 +284,7 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                         aria-live="polite"
                         className={`text-[#F3EEE3] break-words ${
                           isUrdu
-                            ? 'text-base sm:text-lg leading-relaxed sm:leading-loose text-[#DFBE6E] font-medium'
+                            ? 'text-base sm:text-xl leading-relaxed sm:leading-loose text-[#DFBE6E] font-medium'
                             : 'text-sm sm:text-base leading-relaxed font-medium'
                         }`}
                         style={
@@ -250,17 +296,38 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                         &ldquo;{transcript}&rdquo;
                       </p>
                     ) : (
-                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/70 italic leading-relaxed">
-                        Speak in English or اردو... Continuous listening active. Pauses are ignored.
+                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/70 italic leading-relaxed text-center">
+                        Listening... Speak in English, Roman Urdu, or <bdi dir="rtl" className="not-italic font-serif text-[#DFBE6E]">اردو</bdi>
                       </p>
                     )}
                   </div>
 
-                  {/* Patient Listening Reminder Footer */}
-                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] sm:text-[11px] text-[#9AA4B8]">
-                    <span>Silence will not cut you off. Pauses are ignored.</span>
-                    <span className="text-[#4DE3FF] font-medium">Tap orb to submit</span>
-                  </div>
+                  {/* Real-time Bidirectional Translation */}
+                  {transcript.trim() && translation && (
+                    <div className="mt-2.5 pt-2 border-t border-white/[0.08] flex flex-col items-center w-full">
+                      <div className="flex items-center space-x-1 mb-1">
+                        <Sparkles className={`w-3 h-3 ${targetLang === 'urdu' ? 'text-[#DFBE6E]' : 'text-[#4DE3FF]'}`} />
+                        <span className={`text-[10px] uppercase tracking-wider font-semibold ${targetLang === 'urdu' ? 'text-[#DFBE6E]' : 'text-[#4DE3FF]'}`}>
+                          {targetLang === 'urdu' ? 'اردو ترجمہ (Live Urdu Translation)' : 'Live English Translation'}
+                        </span>
+                      </div>
+                      <p
+                        dir={targetLang === 'urdu' ? 'rtl' : 'ltr'}
+                        className={`text-xs sm:text-sm leading-relaxed text-center ${
+                          targetLang === 'urdu'
+                            ? 'text-[#DFBE6E]/95 font-serif'
+                            : 'text-[#F3EEE3]/95 font-sans font-medium'
+                        }`}
+                        style={
+                          targetLang === 'urdu'
+                            ? { fontFamily: "'Noto Nastaliq Urdu', 'Noto Sans Arabic', Cormorant Garamond, serif" }
+                            : undefined
+                        }
+                      >
+                        &ldquo;{translation}&rdquo;
+                      </p>
+                    </div>
+                  )}
                 </div>
               );
             })()}

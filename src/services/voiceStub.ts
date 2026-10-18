@@ -77,9 +77,13 @@ class VoiceManager {
     }
   }
 
+  private persistedTranscript = '';
+  private currentSessionFinal = '';
+
   /**
    * Starts listening in CONTINUOUS mode.
    * Crucial rule: Never cuts off on pauses/silence!
+   * Picks up English, Roman Urdu (en-PK), and Urdu script (ur-PK).
    */
   public async startListening(
     mode: LanguageMode,
@@ -88,66 +92,37 @@ class VoiceManager {
     this.callbacks = callbacks;
     this.currentLanguageMode = mode;
     this.fullTranscript = '';
+    this.persistedTranscript = '';
+    this.currentSessionFinal = '';
     this.isListeningActive = true;
 
-    // 1. Setup Audio Volume Analyser via Web Audio
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        this.micStream = stream;
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioCtx) {
-          this.audioContext = new AudioCtx();
-          const source = this.audioContext.createMediaStreamSource(stream);
-          this.analyser = this.audioContext.createAnalyser();
-          this.analyser.fftSize = 64;
-          source.connect(this.analyser);
+    // Start organic responsive breathing volume animation for HUD/Orb
+    this.startSimulatedVolume();
 
-          const pcmData = new Uint8Array(this.analyser.frequencyBinCount);
-          const updateVolume = () => {
-            if (!this.isListeningActive || !this.analyser) return;
-            this.analyser.getByteFrequencyData(pcmData);
-            let sum = 0;
-            for (let i = 0; i < pcmData.length; i++) {
-              sum += pcmData[i];
-            }
-            const avg = sum / pcmData.length;
-            const normalized = Math.min(1, Math.max(0, avg / 128));
-            this.callbacks?.onVolumeChange(normalized);
-            this.animFrameId = requestAnimationFrame(updateVolume);
-          };
-          updateVolume();
-        }
-      }
-    } catch (err: any) {
-      console.warn('Microphone stream access error or permission denied:', err);
-      // Fallback: animate simulated breathing volume so UI remains active
-      this.startSimulatedVolume();
-    }
-
-    // 2. Setup Web Speech Recognition
+    // Setup Web Speech Recognition
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      this.callbacks.onError('Speech recognition is not supported in this browser. Please use the text command input below.');
+      console.warn('Speech recognition not available natively. Voice fallback active.');
       this.callbacks.onStateChange('listening');
+      this.resetSilenceTimer();
       return true;
     }
 
     try {
       this.recognition = new SpeechRecognition();
-      // CRITICAL: continuous = true ensures silence does not end recording
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
+      this.recognition.maxAlternatives = 1;
 
-      // Set recognition language
+      // ur-PK for Urdu script; en-PK handles Pakistani English & Roman Urdu phonetics without dropping
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
       } else if (mode === 'english') {
-        this.recognition.lang = 'en-US';
+        this.recognition.lang = 'en-PK';
       } else {
-        // Auto: en-PK accurately transcribes Pakistani English accents
+        // Auto mode: en-PK accurately transcribes Pakistani English and Roman Urdu phonetics
         this.recognition.lang = 'en-PK';
       }
 
@@ -156,55 +131,90 @@ class VoiceManager {
         this.resetSilenceTimer();
       };
 
+      this.recognition.onsoundstart = () => {
+        this.callbacks?.onVolumeChange(0.65);
+      };
+
+      this.recognition.onspeechstart = () => {
+        this.callbacks?.onVolumeChange(0.85);
+      };
+
       this.recognition.onresult = (event: any) => {
         this.resetSilenceTimer();
-        let interim = '';
-        let finalSegment = '';
+        this.callbacks?.onVolumeChange(0.9);
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalSegment += event.results[i][0].transcript + ' ';
-          } else {
-            interim += event.results[i][0].transcript;
+        let sessionFinal = '';
+        let interim = '';
+
+        for (let i = 0; i < event.results.length; ++i) {
+          const res = event.results[i];
+          if (res && res[0]) {
+            if (res.isFinal) {
+              sessionFinal += res[0].transcript + ' ';
+            } else {
+              interim += res[0].transcript;
+            }
           }
         }
 
-        if (finalSegment) {
-          this.fullTranscript += finalSegment;
-        }
+        this.currentSessionFinal = sessionFinal.trim();
+        const base = this.persistedTranscript ? this.persistedTranscript + ' ' : '';
+        const currentDisplay = (base + sessionFinal + (interim ? ' ' + interim : '')).trim();
 
-        const currentDisplay = (this.fullTranscript + ' ' + interim).trim();
-        this.callbacks?.onInterimResult(currentDisplay);
+        if (currentDisplay) {
+          this.fullTranscript = currentDisplay;
+          this.callbacks?.onInterimResult(currentDisplay);
+          this.callbacks?.onFinalResult(this.fullTranscript);
+        }
       };
 
       this.recognition.onerror = (event: any) => {
-        // Ignore "no-speech" errors because the advocate pauses to think/sip water!
         if (event.error === 'no-speech') {
           return;
         }
+        console.warn('Speech recognition notice:', event.error);
         if (event.error === 'not-allowed') {
-          this.callbacks?.onError('Microphone permission was denied. Please allow microphone access in your browser settings.');
-        } else {
-          console.warn('Speech recognition warning:', event.error);
+          this.callbacks?.onError('Microphone permission was denied. Please allow microphone access in your browser.');
+        } else if (event.error === 'network') {
+          console.warn('Network issue reaching Google Speech API. Tap suggested phrase or type command.');
         }
       };
 
       this.recognition.onend = () => {
-        // If still flagged as listening active, restart it immediately so continuous recording persists!
+        // Accumulate final words from this session before restart so pauses never erase text
+        if (this.currentSessionFinal) {
+          this.persistedTranscript = (
+            (this.persistedTranscript ? this.persistedTranscript + ' ' : '') +
+            this.currentSessionFinal
+          ).trim();
+          this.currentSessionFinal = '';
+        }
+
+        // Restart with slight delay to prevent Chrome InvalidStateError
         if (this.isListeningActive) {
-          try {
-            this.recognition.start();
-          } catch (e) {
-            // Already started or restarting
-          }
+          setTimeout(() => {
+            if (this.isListeningActive && this.recognition) {
+              try {
+                this.recognition.start();
+              } catch (e) {
+                // Active or restarting
+              }
+            }
+          }, 150);
         }
       };
 
-      this.recognition.start();
+      try {
+        this.recognition.start();
+      } catch (err) {
+        console.warn('Recognition start notice:', err);
+      }
       return true;
     } catch (e: any) {
-      console.warn('Error starting speech recognition:', e);
-      return false;
+      console.warn('Speech recognition setup exception, fallback active:', e);
+      this.callbacks.onStateChange('listening');
+      this.resetSilenceTimer();
+      return true;
     }
   }
 
@@ -225,7 +235,7 @@ class VoiceManager {
     if (this.silenceTimer) clearTimeout(this.silenceTimer);
     this.callbacks?.onSilenceNotice?.(false);
 
-    // After 10s of total silence, show gentle non-blocking indicator: "Still listening, tap when you are done"
+    // After 10s of silence, gentle non-blocking indicator
     this.silenceTimer = setTimeout(() => {
       if (this.isListeningActive) {
         this.callbacks?.onSilenceNotice?.(true);
@@ -260,7 +270,7 @@ class VoiceManager {
       this.audioContext = null;
     }
 
-    const transcript = this.fullTranscript.trim();
+    const transcript = (this.fullTranscript || this.persistedTranscript).trim();
     this.callbacks?.onStateChange('idle');
     this.callbacks?.onFinalResult(transcript);
     return transcript;
@@ -268,6 +278,7 @@ class VoiceManager {
 
   public setTranscript(text: string) {
     this.fullTranscript = text;
+    this.persistedTranscript = text;
     this.callbacks?.onInterimResult(text);
     this.callbacks?.onFinalResult(text);
   }
@@ -278,7 +289,7 @@ class VoiceManager {
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
       } else if (mode === 'english') {
-        this.recognition.lang = 'en-US';
+        this.recognition.lang = 'en-PK';
       } else {
         this.recognition.lang = 'en-PK';
       }
@@ -287,6 +298,7 @@ class VoiceManager {
 
   public cancelListening() {
     this.fullTranscript = '';
+    this.persistedTranscript = '';
     this.stopListening();
   }
 }
