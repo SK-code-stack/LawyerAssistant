@@ -99,10 +99,12 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
             whileTap={isReducedMotion ? {} : { scale: 0.95 }}
             whileHover={isReducedMotion ? {} : { scale: 1.02 }}
             transition={{ type: 'spring', stiffness: 450, damping: 25 }}
-            className={`relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DE3FF]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0A1020] cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center ${
+            className={`relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DE3FF]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0A1020] cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center transition-all duration-300 ${
               compact
                 ? 'w-14 h-14 sm:w-16 sm:h-16'
-                : 'w-[clamp(170px,44vw,220px)] h-[clamp(170px,44vw,220px)] lg:w-[210px] lg:h-[210px] xl:w-[230px] xl:h-[230px]'
+                : state === 'listening' || state === 'thinking'
+                ? 'w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32'
+                : 'w-[clamp(150px,38vw,190px)] h-[clamp(150px,38vw,190px)] lg:w-[190px] lg:h-[190px]'
             }`}
           >
             {/* Layer 4, 5 & 6: HUD Concentric Rings, Satellites & Conic Rim Shimmer */}
@@ -134,7 +136,7 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
 
       {/* 2. Micro-Greeting & State Caption (hidden in compact mode) */}
       {!compact && (
-        <div className="flex flex-col items-center justify-center mt-2.5 sm:mt-3 space-y-1.5">
+        <div className="flex flex-col items-center justify-center mt-2 sm:mt-2.5 space-y-1">
           {/* Time-Aware Micro-Greeting (Idle only with zero vertical layout shift) */}
           <div
             className="h-4 flex items-center justify-center pointer-events-none"
@@ -193,22 +195,22 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
       <AnimatePresence>
         {!compact && (state === 'listening' || state === 'thinking') && (
           <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ duration: 0.25 }}
-            className="w-full max-w-xl mt-3 sm:mt-4 px-4 z-20"
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.2 }}
+            className="w-full max-w-lg mt-2 sm:mt-2.5 px-3 sm:px-4 z-20"
           >
             {(() => {
               const isUrdu = /[\u0600-\u06FF]/.test(transcript);
               return (
-                <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-xl p-3.5 sm:p-4 relative backdrop-blur-md">
+                <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_12px_32px_rgba(0,0,0,0.6)] rounded-xl p-3 sm:p-3.5 relative backdrop-blur-md">
                   {/* Header with status & Cancel button */}
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.08]">
                     <div className="flex items-center space-x-1.5 min-w-0 pr-2">
                       <span className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${isUrdu ? 'bg-[#3FB68B] shadow-[0_0_6px_#3FB68B]' : 'bg-[#E0A93B] shadow-[0_0_6px_#E0A93B]'}`} />
                       <span className="text-[10px] sm:text-[11px] uppercase tracking-wider font-semibold text-[#DFBE6E] truncate">
-                        {isUrdu ? 'اردو صوتی ٹرانسکرپٹ (Live Urdu Script)' : 'Live English Transcript'}
+                        {isUrdu ? 'اردو صوتی ٹرانسکرپٹ (Live Urdu Script)' : 'Live English / Roman Urdu Transcript'}
                       </span>
                     </div>
                     {onCancel && (
@@ -226,10 +228,10 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                     )}
                   </div>
 
-                  {/* Transcript Text Body: Dynamic RTL for Urdu script, LTR for English */}
+                  {/* Transcript Text Body: Dynamic RTL for Urdu script, LTR for English/Roman Urdu */}
                   <div
                     dir={isUrdu ? 'rtl' : 'ltr'}
-                    className={`min-h-[44px] flex items-center justify-center text-center px-1 sm:px-2 ${
+                    className={`min-h-[40px] flex items-center justify-center text-center px-1 sm:px-2 ${
                       isUrdu ? 'font-serif' : 'font-sans'
                     }`}
                   >
@@ -250,14 +252,14 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
                         &ldquo;{transcript}&rdquo;
                       </p>
                     ) : (
-                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/70 italic leading-relaxed">
-                        Speak in English or اردو... Continuous listening active. Pauses are ignored.
+                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/80 italic leading-relaxed text-center">
+                        Speaking in Roman Urdu, English, or <bdi dir="rtl" className="not-italic font-serif text-[#DFBE6E]">اردو</bdi>... Continuous listening active. Pauses are ignored.
                       </p>
                     )}
                   </div>
 
                   {/* Patient Listening Reminder Footer */}
-                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] sm:text-[11px] text-[#9AA4B8]">
+                  <div className="mt-2 pt-1.5 border-t border-white/[0.06] flex items-center justify-between text-[10px] sm:text-[11px] text-[#9AA4B8]">
                     <span>Silence will not cut you off. Pauses are ignored.</span>
                     <span className="text-[#4DE3FF] font-medium">Tap orb to submit</span>
                   </div>

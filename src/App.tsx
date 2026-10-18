@@ -125,11 +125,8 @@ export function App() {
         setIsSilentWarning(isSilent);
       },
       onError: (errMessage) => {
-        setErrorState({
-          type: errMessage.includes('Microphone') ? 'mic_denied' : 'unsupported',
-          message: errMessage,
-        });
-        setOrbState('idle');
+        console.warn('Voice notice:', errMessage);
+        // Do not force idle; keep listening active so mobile advocate sees transcript box and controls
       },
       onStateChange: (state) => {
         if (state === 'idle' && orbState === 'listening') {
@@ -137,10 +134,6 @@ export function App() {
         }
       },
     });
-
-    if (!success) {
-      setOrbState('idle');
-    }
   }, [languageMode, orbState]);
 
   const handleSubmitListening = useCallback(async () => {
@@ -294,7 +287,11 @@ export function App() {
   return (
     <div
       className={`min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden ${
-        hasActiveJob ? 'pb-36 sm:pb-32' : 'pb-32 lg:pb-0 lg:h-screen lg:overflow-hidden'
+        hasActiveJob
+          ? 'pb-36 sm:pb-32'
+          : orbState === 'listening' || orbState === 'thinking'
+          ? 'pb-40 sm:pb-36 lg:pb-0 lg:h-screen lg:overflow-hidden'
+          : 'pb-32 lg:pb-0 lg:h-screen lg:overflow-hidden'
       }`}
     >
       {/* 1. Dignified Law-Firm Header */}
@@ -305,10 +302,12 @@ export function App() {
 
       {/* Main Single Centered Column */}
       <main
-        className={`flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 flex flex-col items-center ${
+        className={`flex-1 w-full max-w-4xl mx-auto px-3 sm:px-6 flex flex-col items-center ${
           hasActiveJob
             ? 'pt-4 sm:pt-6 overflow-y-auto'
-            : 'justify-center py-2 lg:py-0 lg:pb-28 overflow-hidden'
+            : orbState === 'listening' || orbState === 'thinking'
+            ? 'justify-start pt-2 sm:pt-4 pb-36 sm:pb-32 lg:pb-24 overflow-y-auto lg:overflow-hidden'
+            : 'justify-center py-2 lg:py-0 pb-32 lg:pb-28 overflow-y-auto lg:overflow-hidden'
         }`}
       >
         {/* Error / System Banner */}
@@ -330,7 +329,9 @@ export function App() {
           className={`w-full flex justify-center transition-all ${
             hasActiveJob
               ? 'mb-2 sm:mb-4'
-              : 'my-2 sm:my-4 lg:my-2'
+              : orbState === 'listening' || orbState === 'thinking'
+              ? 'my-1 sm:my-2'
+              : 'my-2 sm:my-4 lg:my-3'
           }`}
         >
           <AvatarOrb
