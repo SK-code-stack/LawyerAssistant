@@ -110,7 +110,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[11px] uppercase tracking-wider font-semibold text-[#C8A24A] flex items-center space-x-1.5">
                   <TrendingUp className="w-3.5 h-3.5" />
-                  <span>Advocate Shujha Performance</span>
+                  <span>Advocate Rana Shujaa Farooq Performance</span>
                 </span>
                 <span className="text-[10px] text-[#9AA4B8]">Lahore High Court Bar Audience</span>
               </div>

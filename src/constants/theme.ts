@@ -1,6 +1,6 @@
 /**
- * Design Tokens for Advocate Rana Shujha's Social Media Command Room
- * Law-firm grade, calm, dignified, deep midnight navy with brass gold accents.
+ * Design Tokens for Rana Shujaa Farooq Adv. - Advocates and Legal Consultants
+ * Social Media Command Room: Law-firm grade, calm, dignified, deep midnight navy with brass gold accents.
  */
 export const THEME = {
   colors: {

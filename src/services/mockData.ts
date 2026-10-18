@@ -16,7 +16,7 @@ export const INITIAL_HISTORY: HistoryRecord[] = [
     comments: 128,
     views: '18.4K',
     reach: '14.2K',
-    postUrl: 'https://instagram.com/advocate_ranashujha',
+    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
   },
   {
     id: 'HIST-103',
@@ -33,7 +33,7 @@ export const INITIAL_HISTORY: HistoryRecord[] = [
     comments: 342,
     views: '42.1K',
     reach: '38.5K',
-    postUrl: 'https://instagram.com/advocate_ranashujha',
+    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
   },
   {
     id: 'HIST-102',
@@ -50,7 +50,7 @@ export const INITIAL_HISTORY: HistoryRecord[] = [
     comments: 72,
     views: '11.5K',
     reach: '9.8K',
-    postUrl: 'https://facebook.com/advocate.ranashujha',
+    postUrl: 'https://facebook.com/ranashujaafarooqadv',
   },
   {
     id: 'HIST-101',
@@ -200,41 +200,48 @@ export function parseSpokenCommand(command: string): {
 } {
   const lower = command.toLowerCase();
 
-  // Platform detection
+  // Platform detection (English, Roman Urdu, and Urdu script)
   let platform: PlatformChoice = 'both';
-  if ((lower.includes('insta') || lower.includes('instagram')) && !(lower.includes('facebook') || lower.includes('fb'))) {
-    platform = 'instagram';
-  } else if ((lower.includes('facebook') || lower.includes('fb')) && !(lower.includes('insta') || lower.includes('instagram'))) {
-    platform = 'facebook';
-  } else if (lower.includes('both') || lower.includes('dono') || lower.includes('donu') || (lower.includes('instagram') && lower.includes('facebook'))) {
+  const hasInsta = lower.includes('insta') || lower.includes('instagram') || command.includes('انسٹا') || command.includes('انسٹاگرام');
+  const hasFb = lower.includes('facebook') || lower.includes('fb') || command.includes('فیس بک') || command.includes('فیسبک');
+  const hasBoth = lower.includes('both') || lower.includes('dono') || lower.includes('donu') || command.includes('دونوں') || command.includes('دونو') || (hasInsta && hasFb);
+
+  if (hasBoth) {
     platform = 'both';
+  } else if (hasInsta && !hasFb) {
+    platform = 'instagram';
+  } else if (hasFb && !hasInsta) {
+    platform = 'facebook';
   }
 
-  // Format detection
+  // Format detection (English, Roman Urdu, and Urdu script)
   let format: FormatChoice = 'reel';
-  if (lower.includes('reel') && (lower.includes('post') || lower.includes('both') || lower.includes('dono'))) {
+  const hasReel = lower.includes('reel') || lower.includes('video') || command.includes('ریل') || command.includes('ویڈیو');
+  const hasPost = lower.includes('post') || lower.includes('graphic') || lower.includes('photo') || lower.includes('card') || command.includes('پوسٹ') || command.includes('تصویر') || command.includes('بینر');
+
+  if (hasReel && hasPost) {
     format = 'both';
-  } else if (lower.includes('reel') || lower.includes('video')) {
+  } else if (hasReel) {
     format = 'reel';
-  } else if (lower.includes('post') || lower.includes('graphic') || lower.includes('photo') || lower.includes('card')) {
+  } else if (hasPost) {
     format = 'post';
   }
 
-  // Topic detection
+  // Topic detection (English, Roman Urdu, and genuine Urdu script)
   let topic = 'Khula Decrees & Procedure under Family Courts Act';
-  if (lower.includes('khula') || lower.includes('khulah')) {
+  if (lower.includes('khula') || lower.includes('khulah') || command.includes('خلع')) {
     topic = 'Khula Decrees & Procedure under Family Courts Act 1964';
-  } else if (lower.includes('custody') || lower.includes('bachay') || lower.includes('guardian')) {
+  } else if (lower.includes('custody') || lower.includes('bachay') || lower.includes('guardian') || command.includes('کسٹڈی') || command.includes('بچے') || command.includes('بچوں') || command.includes('حضانت') || command.includes('سرپرستی')) {
     topic = 'Child Custody & Visitation Rights in Guardian Courts';
-  } else if (lower.includes('tafweez') || lower.includes('clause 18') || lower.includes('talaq')) {
+  } else if (lower.includes('tafweez') || lower.includes('clause 18') || lower.includes('talaq') || command.includes('طلاق') || command.includes('تفویض') || command.includes('کلوز 18')) {
     topic = 'Talaq-e-Tafweez: The Delegated Right of Divorce';
-  } else if (lower.includes('maintenance') || lower.includes('kharja') || lower.includes('kharcha')) {
+  } else if (lower.includes('maintenance') || lower.includes('kharja') || lower.includes('kharcha') || command.includes('خرچہ') || command.includes('نان نفقہ') || command.includes('نان ونفقہ')) {
     topic = 'Interim Maintenance & Recovery of Arrears in Family Court';
-  } else if (lower.includes('dower') || lower.includes('haq mehr') || lower.includes('mehr')) {
+  } else if (lower.includes('dower') || lower.includes('haq mehr') || lower.includes('mehr') || command.includes('مہر') || command.includes('حق مہر') || command.includes('جہیز')) {
     topic = 'Recovery of Dower (Haq Mehr) and Dowry Articles';
   } else if (command.trim().length > 0) {
     // Clean up command for title
-    topic = command.replace(/(instagram|facebook|dono|pe|aik|banao|reel|post|aur|karo)/gi, '').trim();
+    topic = command.replace(/(instagram|facebook|dono|pe|aik|banao|reel|post|aur|karo|انسٹاگرام|فیس بک|دونوں|پر|پہ|ایک|بنائیں|بناؤ|ریل|پوسٹ|اور|کرو|تیار|کے|لیے|بارے|میں)/gi, '').trim();
     if (topic.length < 3) {
       topic = 'Family Law Advisory & Legal Awareness';
     } else {
@@ -287,11 +294,11 @@ Key points to remember:
 
 Consult our chambers for certified statutory procedures.
 
-Advocate Rana Shujha
-Senior Family Law Advocate
+Rana Shujaa Farooq Adv.
+Advocates and Legal Consultants
 High Court Bar Association, Lahore
 📍 Chambers: 4-Turner Road, Near High Court, Lahore`,
-    hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujhaAdvocate'],
+    hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujaaFarooqAdv'],
     statuteReference: 'Family Courts Act 1964, Section 10(4)',
     previewGraphic: {
       title: topic,
