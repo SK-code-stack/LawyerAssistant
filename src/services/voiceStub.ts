@@ -145,9 +145,9 @@ class VoiceManager {
       if (mode === 'urdu') {
         this.recognition.lang = 'ur-PK';
       } else if (mode === 'english') {
-        this.recognition.lang = 'en-PK';
+        this.recognition.lang = 'en-US';
       } else {
-        // Auto: en-PK handles Pakistani English & South Asian accents accurately
+        // Auto: en-PK accurately transcribes Pakistani English accents
         this.recognition.lang = 'en-PK';
       }
 
@@ -272,6 +272,19 @@ class VoiceManager {
     this.callbacks?.onFinalResult(text);
   }
 
+  public setLanguageMode(mode: LanguageMode) {
+    this.currentLanguageMode = mode;
+    if (this.recognition && this.isListeningActive) {
+      if (mode === 'urdu') {
+        this.recognition.lang = 'ur-PK';
+      } else if (mode === 'english') {
+        this.recognition.lang = 'en-US';
+      } else {
+        this.recognition.lang = 'en-PK';
+      }
+    }
+  }
+
   public cancelListening() {
     this.fullTranscript = '';
     this.stopListening();
@@ -325,7 +338,7 @@ export async function publishJob(
   await new Promise((res) => setTimeout(res, 900));
   return {
     success: true,
-    url: platform === 'instagram' ? 'https://instagram.com/advocate_ranashujha' : 'https://facebook.com/advocate.ranashujha',
+    url: platform === 'instagram' ? 'https://instagram.com/rana_shujaa_farooq_adv' : 'https://facebook.com/ranashujaafarooqadv',
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
 }

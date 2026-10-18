@@ -135,7 +135,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
       ctx.fillStyle = 'rgba(200, 162, 74, 0.4)';
       ctx.font = '10px Inter';
       ctx.textAlign = 'center';
-      ctx.fillText('SHUJHA CHAMBERS · SOCIAL MEDIA WORK FLOOR', width / 2, 15);
+      ctx.fillText('RANA SHUJAA FAROOQ ADV · SOCIAL MEDIA WORK FLOOR', width / 2, 15);
 
       // Corner Indoor Ficus Plant (Top Left)
       ctx.fillStyle = '#1A3326';

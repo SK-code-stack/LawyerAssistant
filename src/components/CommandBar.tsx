@@ -53,17 +53,21 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               <span className="hidden xs:inline">Suggested:</span>
             </span>
             {[
-              'Instagram aur Facebook dono pe aik reel banao khula pe',
-              'Child custody guidelines awareness post on Facebook',
-              'Talaq-e-Tafweez Clause 18 post for Instagram',
+              { text: 'Instagram aur Facebook dono pe aik reel banao khula pe', isUrdu: false },
+              { text: 'انسٹاگرام اور فیس بک پر خلع کے بارے میں ریل بنائیں', isUrdu: true },
+              { text: 'Child custody guidelines awareness post on Facebook', isUrdu: false },
+              { text: 'حق مہر اور نان نفقہ پر فیس بک کے لیے آگاہی پوسٹ', isUrdu: true },
             ].map((chip, idx) => (
               <button
                 key={idx}
                 type="button"
-                onClick={() => handleChipClick(chip)}
-                className="px-2.5 py-1 rounded-full bg-[#16223A] border border-white/[0.06] hover:border-[#C8A24A]/40 text-[#9AA4B8] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left"
+                onClick={() => handleChipClick(chip.text)}
+                dir={chip.isUrdu ? 'rtl' : 'ltr'}
+                className={`px-2.5 py-1 rounded-full bg-[#16223A] border border-white/[0.06] hover:border-[#C8A24A]/40 text-[#9AA4B8] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left ${
+                  chip.isUrdu ? 'font-serif text-[#DFBE6E]' : ''
+                }`}
               >
-                &ldquo;{chip}&rdquo;
+                &ldquo;{chip.text}&rdquo;
               </button>
             ))}
           </div>
@@ -74,22 +78,26 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <div className="flex items-center space-x-2 overflow-x-auto pb-1 no-scrollbar text-[11px]">
             <span className="text-[#E0A93B] font-medium flex items-center space-x-1 shrink-0">
               <Mic className="w-3 h-3 text-[#E0A93B] animate-pulse" />
-              <span>Tap phrase to speak:</span>
+              <span>Tap phrase:</span>
             </span>
             {[
-              'Instagram aur Facebook dono pe aik reel banao khula pe',
-              'Child custody awareness post on Facebook',
-              'Talaq-e-Tafweez Clause 18 post for Instagram',
+              { text: 'Instagram aur Facebook dono pe aik reel banao khula pe', isUrdu: false },
+              { text: 'انسٹاگرام اور فیس بک پر خلع کے بارے میں ریل بنائیں', isUrdu: true },
+              { text: 'Child custody awareness post on Facebook', isUrdu: false },
+              { text: 'طلاق تفویض اور کلوز 18 پر آگاہی پوسٹ', isUrdu: true },
             ].map((chip, idx) => (
               <button
                 key={idx}
                 type="button"
                 onClick={() => {
-                  voiceService.setTranscript(chip);
+                  voiceService.setTranscript(chip.text);
                 }}
-                className="px-2.5 py-1 rounded-full bg-[#16223A] border border-[#E0A93B]/40 hover:border-[#C8A24A] text-[#DFBE6E] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left"
+                dir={chip.isUrdu ? 'rtl' : 'ltr'}
+                className={`px-2.5 py-1 rounded-full bg-[#16223A] border border-[#E0A93B]/40 hover:border-[#C8A24A] text-[#DFBE6E] hover:text-[#F3EEE3] transition-colors whitespace-nowrap text-left ${
+                  chip.isUrdu ? 'font-serif' : ''
+                }`}
               >
-                &ldquo;{chip}&rdquo;
+                &ldquo;{chip.text}&rdquo;
               </button>
             ))}
           </div>
@@ -104,7 +112,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               {(
                 [
                   { id: 'auto', label: 'Auto' },
-                  { id: 'urdu', label: 'Urdu' },
+                  { id: 'urdu', label: 'اردو' },
                   { id: 'english', label: 'EN' },
                 ] as const
               ).map((mode) => (
@@ -112,6 +120,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   key={mode.id}
                   type="button"
                   onClick={() => onLanguageChange(mode.id)}
+                  title={mode.id === 'urdu' ? 'Urdu Voice Recognition (ur-PK)' : mode.id === 'english' ? 'English Voice Recognition' : 'Auto Detect'}
                   className={`px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
                     languageMode === mode.id
                       ? 'bg-[#16223A] text-[#C8A24A] font-semibold border border-[#C8A24A]/30'
@@ -133,8 +142,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               disabled={isListening || isBusy}
               placeholder={
                 isListening
-                  ? 'Listening... tap gold button or orb to finish'
-                  : 'Type command in English or Roman Urdu...'
+                  ? 'Listening... tap gold mic or orb when finished'
+                  : 'Type command in English or اردو...'
               }
               className="w-full bg-[#111A2E] border border-white/[0.08] focus:border-[#C8A24A]/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/30 transition-all disabled:opacity-60 pr-10"
             />

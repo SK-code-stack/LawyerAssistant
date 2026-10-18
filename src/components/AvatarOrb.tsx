@@ -101,8 +101,8 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
             transition={{ type: 'spring', stiffness: 450, damping: 25 }}
             className={`relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DE3FF]/70 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0A1020] cursor-pointer min-w-[44px] min-h-[44px] flex items-center justify-center ${
               compact
-                ? 'w-16 h-16'
-                : 'w-[clamp(210px,54vw,280px)] h-[clamp(210px,54vw,280px)]'
+                ? 'w-14 h-14 sm:w-16 sm:h-16'
+                : 'w-[clamp(170px,44vw,220px)] h-[clamp(170px,44vw,220px)] lg:w-[210px] lg:h-[210px] xl:w-[230px] xl:h-[230px]'
             }`}
           >
             {/* Layer 4, 5 & 6: HUD Concentric Rings, Satellites & Conic Rim Shimmer */}
@@ -134,7 +134,7 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
 
       {/* 2. Micro-Greeting & State Caption (hidden in compact mode) */}
       {!compact && (
-        <div className="flex flex-col items-center justify-center mt-3 space-y-1.5">
+        <div className="flex flex-col items-center justify-center mt-2.5 sm:mt-3 space-y-1.5">
           {/* Time-Aware Micro-Greeting (Idle only with zero vertical layout shift) */}
           <div
             className="h-4 flex items-center justify-center pointer-events-none"
@@ -197,52 +197,73 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.98 }}
             transition={{ duration: 0.25 }}
-            className="w-full max-w-xl mt-4 px-4 z-20"
+            className="w-full max-w-xl mt-3 sm:mt-4 px-4 z-20"
           >
-            <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-xl p-4 relative backdrop-blur-md">
-              {/* Header with status & Cancel button */}
-              <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.08]">
-                <div className="flex items-center space-x-2">
-                  <span className="w-2 h-2 rounded-full bg-[#E0A93B] animate-pulse shadow-[0_0_6px_#E0A93B]" />
-                  <span className="text-[11px] uppercase tracking-wider font-semibold text-[#DFBE6E]">
-                    Live Voice Transcript
-                  </span>
-                </div>
-                {onCancel && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCancel();
-                    }}
-                    type="button"
-                    className="text-xs text-[#9AA4B8] hover:text-[#F3EEE3] flex items-center space-x-1 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors focus:outline-none focus:ring-1 focus:ring-[#4DE3FF]/50"
+            {(() => {
+              const isUrdu = /[\u0600-\u06FF]/.test(transcript);
+              return (
+                <div className="bg-[#111A2E]/95 border border-[#4DE3FF]/25 shadow-[0_16px_40px_rgba(0,0,0,0.6)] rounded-xl p-3.5 sm:p-4 relative backdrop-blur-md">
+                  {/* Header with status & Cancel button */}
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.08]">
+                    <div className="flex items-center space-x-1.5 min-w-0 pr-2">
+                      <span className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${isUrdu ? 'bg-[#3FB68B] shadow-[0_0_6px_#3FB68B]' : 'bg-[#E0A93B] shadow-[0_0_6px_#E0A93B]'}`} />
+                      <span className="text-[10px] sm:text-[11px] uppercase tracking-wider font-semibold text-[#DFBE6E] truncate">
+                        {isUrdu ? 'اردو صوتی ٹرانسکرپٹ (Live Urdu Script)' : 'Live English Transcript'}
+                      </span>
+                    </div>
+                    {onCancel && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCancel();
+                        }}
+                        type="button"
+                        className="text-xs text-[#9AA4B8] hover:text-[#F3EEE3] flex items-center space-x-1 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors focus:outline-none focus:ring-1 focus:ring-[#4DE3FF]/50"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Cancel</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Transcript Text Body: Dynamic RTL for Urdu script, LTR for English */}
+                  <div
+                    dir={isUrdu ? 'rtl' : 'ltr'}
+                    className={`min-h-[44px] flex items-center justify-center text-center px-1 sm:px-2 ${
+                      isUrdu ? 'font-serif' : 'font-sans'
+                    }`}
                   >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Cancel</span>
-                  </button>
-                )}
-              </div>
+                    {transcript ? (
+                      <p
+                        aria-live="polite"
+                        className={`text-[#F3EEE3] break-words ${
+                          isUrdu
+                            ? 'text-base sm:text-lg leading-relaxed sm:leading-loose text-[#DFBE6E] font-medium'
+                            : 'text-sm sm:text-base leading-relaxed font-medium'
+                        }`}
+                        style={
+                          isUrdu
+                            ? { fontFamily: "'Noto Nastaliq Urdu', 'Noto Sans Arabic', Cormorant Garamond, serif" }
+                            : undefined
+                        }
+                      >
+                        &ldquo;{transcript}&rdquo;
+                      </p>
+                    ) : (
+                      <p aria-live="polite" className="text-xs sm:text-sm text-[#9AA4B8]/70 italic leading-relaxed">
+                        Speak in English or اردو... Continuous listening active. Pauses are ignored.
+                      </p>
+                    )}
+                  </div>
 
-              {/* Transcript Text Body */}
-              <p
-                aria-live="polite"
-                className="text-sm sm:text-base text-[#F3EEE3] font-sans leading-relaxed min-h-[44px] break-words"
-              >
-                {transcript ? (
-                  <span className="text-[#F3EEE3] font-medium">&ldquo;{transcript}&rdquo;</span>
-                ) : (
-                  <span className="text-[#9AA4B8]/70 italic">
-                    Speaking in Roman Urdu or English... take your time.
-                  </span>
-                )}
-              </p>
-
-              {/* Patient Listening Reminder Footer */}
-              <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-[#9AA4B8]">
-                <span>Silence will not cut you off. Pauses are ignored.</span>
-                <span className="text-[#4DE3FF] font-medium">Tap orb to submit</span>
-              </div>
-            </div>
+                  {/* Patient Listening Reminder Footer */}
+                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex items-center justify-between text-[10px] sm:text-[11px] text-[#9AA4B8]">
+                    <span>Silence will not cut you off. Pauses are ignored.</span>
+                    <span className="text-[#4DE3FF] font-medium">Tap orb to submit</span>
+                  </div>
+                </div>
+              );
+            })()}
           </motion.div>
         )}
       </AnimatePresence>

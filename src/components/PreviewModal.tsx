@@ -147,7 +147,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                       </div>
                       <div>
                         <div className="flex items-center space-x-1 font-semibold text-[11px]">
-                          <span>advocate_ranashujha</span>
+                          <span>rana_shujaa_farooq_adv</span>
                           <span className="text-[#C8A24A] text-[10px]">★</span>
                         </div>
                         <span className="text-[9px] text-[#9AA4B8] block">Lahore, Pakistan</span>
@@ -195,7 +195,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                       <div className="relative z-10 text-[9px] text-[#9AA4B8] flex items-center justify-between">
                         <span className="flex items-center space-x-1">
                           <Volume2 className="w-3 h-3 text-[#C8A24A]" />
-                          <span>Original audio · Advocate Rana Shujha</span>
+                          <span>Original audio · Rana Shujaa Farooq Adv.</span>
                         </span>
                         <span className="text-[#3FB68B]">1080p 60fps</span>
                       </div>
@@ -210,7 +210,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                         <span className="text-[9px] uppercase tracking-wider text-[#C8A24A] font-semibold">
                           Legal Public Notice
                         </span>
-                        <span className="text-[9px] text-[#9AA4B8]">Chambers of Rana Shujha</span>
+                        <span className="text-[9px] text-[#9AA4B8]">Chambers of Rana Shujaa Farooq</span>
                       </div>
 
                       {/* Title & Statutory Highlights */}
@@ -250,7 +250,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   <div className="px-3 py-2 text-[10px] space-y-1">
                     <p className="font-semibold text-[#F3EEE3]">2,410 likes</p>
                     <p className="text-[#9AA4B8] line-clamp-2">
-                      <span className="font-semibold text-[#F3EEE3] mr-1">advocate_ranashujha</span>
+                      <span className="font-semibold text-[#F3EEE3] mr-1">rana_shujaa_farooq_adv</span>
                       {job.caption.slice(0, 75)}...
                     </p>
                   </div>
@@ -267,7 +267,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center space-x-1 font-semibold text-[11px] text-[#F3EEE3]">
-                        <span>Advocate Rana Shujha</span>
+                        <span>Rana Shujaa Farooq Adv.</span>
                         <span className="text-[#3FB68B] text-[10px]">✔</span>
                       </div>
                       <span className="text-[9px] text-[#9AA4B8] block">Just now · 🌍 Public</span>

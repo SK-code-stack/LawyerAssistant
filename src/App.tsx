@@ -254,7 +254,7 @@ export function App() {
       comments: 18,
       views: '1.4K',
       reach: '1.2K',
-      postUrl: activeJob.platform === 'facebook' ? 'https://facebook.com/advocate.ranashujha' : 'https://instagram.com/advocate_ranashujha',
+      postUrl: activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv',
     };
 
     setHistoryList((prev) => [newRecord, ...prev]);
@@ -284,8 +284,19 @@ export function App() {
     setOrbState('done');
   };
 
+  const handleLanguageChange = (mode: LanguageMode) => {
+    setLanguageMode(mode);
+    voiceService.setLanguageMode(mode);
+  };
+
+  const hasActiveJob = showConfirmation || showWorkFloor || showPreview;
+
   return (
-    <div className="min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden pb-36 sm:pb-32">
+    <div
+      className={`min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden ${
+        hasActiveJob ? 'pb-36 sm:pb-32' : 'pb-32 lg:pb-0 lg:h-screen lg:overflow-hidden'
+      }`}
+    >
       {/* 1. Dignified Law-Firm Header */}
       <Header
         onOpenHistory={() => setIsHistoryOpen(true)}
@@ -293,7 +304,13 @@ export function App() {
       />
 
       {/* Main Single Centered Column */}
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-4 sm:pt-8 flex flex-col items-center">
+      <main
+        className={`flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 flex flex-col items-center ${
+          hasActiveJob
+            ? 'pt-4 sm:pt-6 overflow-y-auto'
+            : 'justify-center py-2 lg:py-0 lg:pb-28 overflow-hidden'
+        }`}
+      >
         {/* Error / System Banner */}
         {errorState && (
           <ErrorBanner
@@ -311,9 +328,9 @@ export function App() {
         <section
           aria-label="Chief of Staff Avatar"
           className={`w-full flex justify-center transition-all ${
-            showConfirmation || showWorkFloor || showPreview
+            hasActiveJob
               ? 'mb-2 sm:mb-4'
-              : 'my-6 sm:my-10'
+              : 'my-2 sm:my-4 lg:my-2'
           }`}
         >
           <AvatarOrb
@@ -408,8 +425,8 @@ export function App() {
       <CommandBar
         orbState={orbState}
         languageMode={languageMode}
-        hasActiveJob={showConfirmation || showWorkFloor || showPreview}
-        onLanguageChange={setLanguageMode}
+        hasActiveJob={hasActiveJob}
+        onLanguageChange={handleLanguageChange}
         onStartListening={handleStartListening}
         onSubmitListening={handleSubmitListening}
         onCancelListening={handleCancelListening}
