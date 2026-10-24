@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
-import { Check, Edit3, Clock, Share2, Video, FileText, ArrowRight, X } from 'lucide-react';
+import { PlatformChoice, FormatChoice, ScheduleChoice, VideoLanguage } from '../types';
+import { Check, Edit3, Clock, Share2, Video, FileText, ArrowRight, X, Globe } from 'lucide-react';
 
 interface ConfirmationCardProps {
   avatarReply: string;
@@ -9,6 +9,7 @@ interface ConfirmationCardProps {
   initialPlatform: PlatformChoice;
   initialFormat: FormatChoice;
   initialSchedule: ScheduleChoice;
+  videoLanguage?: VideoLanguage;
   onApprove: (data: {
     topic: string;
     platform: PlatformChoice;
@@ -25,6 +26,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialPlatform,
   initialFormat,
   initialSchedule,
+  videoLanguage = 'English',
   onApprove,
   onChange,
 }) => {
@@ -67,6 +69,17 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
           <p className="font-serif text-base sm:text-lg text-[#F3EEE3] leading-snug">
             &ldquo;{avatarReply}&rdquo;
           </p>
+
+          <div className="mt-2.5 flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0A1020]/80 border border-[#C8A24A]/20 text-xs">
+            <span className="text-[#9AA4B8] flex items-center space-x-1.5">
+              <Globe className="w-3.5 h-3.5 text-[#C8A24A]" />
+              <span>Selected Video Language:</span>
+            </span>
+            <span className="font-semibold text-[#DFBE6E] bg-[#16223A] px-2 py-0.5 rounded border border-[#C8A24A]/30">
+              {videoLanguage === 'Urdu' ? 'Urdu Voiceover (Asian Reach)' : 'English (Global Reach)'}
+            </span>
+          </div>
+
         </div>
 
         {/* Big Simple Controls */}

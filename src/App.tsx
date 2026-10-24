@@ -8,6 +8,7 @@ import {
   ScheduleChoice,
   SocialJob,
   HistoryRecord,
+  VideoLanguage,
 } from './types';
 import { INITIAL_HISTORY, parseSpokenCommand, generateMockJob } from './services/mockData';
 import {
@@ -38,12 +39,16 @@ export function App() {
   const [isSilentWarning, setIsSilentWarning] = useState<boolean>(false);
   const [languageMode, setLanguageMode] = useState<LanguageMode>('auto');
 
+  // Video Language Choice: Chosen BEFORE generation and strictly used by whole pipeline
+  const [pendingPrompt, setPendingPrompt] = useState<string>('');
+  const [videoLanguage, setVideoLanguage] = useState<VideoLanguage>('English');
+
   // Active Job flow states
   const [activeJob, setActiveJob] = useState<SocialJob | null>(null);
-  const [showConfirmation, setShowConfirmation] = useState<boolean>(false);
-  const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);
-  const [showLanguageSelect, setShowLanguageSelect] = useState<boolean>(false);
-  const [showPreview, setShowPreview] = useState<boolean>(false);
+  const [showLanguageSelect, setShowLanguageSelect] = useState<boolean>(false); // Step 1: Asked first!
+  const [showConfirmation, setShowConfirmation] = useState<boolean>(false);     // Step 2: Confirmation card
+  const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);           // Step 3: Work floor
+  const [showPreview, setShowPreview] = useState<boolean>(false);               // Step 4: Final preview
 
   // History & Drawer
   const [historyList, setHistoryList] = useState<HistoryRecord[]>(INITIAL_HISTORY);
@@ -84,31 +89,6 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [orbState, isHistoryOpen]);
 
-  // Automated testing / screenshot hooks
-  useEffect(() => {
-    (window as any).__triggerListening = (text: string) => {
-      setErrorState(null);
-      setOrbState('listening');
-      setTranscript(text);
-    };
-    (window as any).__triggerConfirmation = (text: string) => {
-      processCommandText(text);
-    };
-    (window as any).__triggerPreview = (topic: string) => {
-      const initialJob = generateMockJob(topic, 'both', 'reel', topic, 'now');
-      const finalized = finalizeReelForLanguage(initialJob, 'english');
-      setActiveJob(finalized);
-      setShowConfirmation(false);
-      setShowWorkFloor(false);
-      setShowLanguageSelect(false);
-      setShowPreview(true);
-      setOrbState('done');
-    };
-    (window as any).__openHistory = () => {
-      setIsHistoryOpen(true);
-    };
-  }, []);
-
   // Voice Recognition Flow
   const handleStartListening = useCallback(async () => {
     setErrorState(null);
@@ -144,13 +124,13 @@ export function App() {
     const finalWords = stopListening();
     let commandText = (finalWords || transcript).trim();
 
-    // If microphone didn't capture or was muted, gracefully use default legal reel prompt
+    // If microphone didn't capture or was muted, use default legal reel prompt
     if (!commandText) {
       commandText = 'Instagram aur Facebook dono pe aik reel banao khula pe';
       setTranscript(commandText);
     }
 
-    await processCommandText(commandText);
+    processPrompt(commandText);
   }, [transcript]);
 
   const handleCancelListening = useCallback(() => {
@@ -159,17 +139,42 @@ export function App() {
     setOrbState('idle');
   }, []);
 
-  // Process typed or spoken command through Chief of Staff logic
-  const processCommandText = async (commandText: string) => {
-    setOrbState('thinking');
+  /**
+   * REQUIRED FLOW STEP 1:
+   * User prompt (voice or text) -> Language Question shown with 2 buttons ("English", "Urdu").
+   * Nothing (models, script, video) may start until the user clicks a button!
+   */
+  const processPrompt = (commandText: string) => {
+    const text = commandText.trim() || 'Instagram aur Facebook dono pe aik reel banao khula pe';
+    setPendingPrompt(text);
+    setTranscript(text);
+
+    // Hide other views and show the language selection question immediately
     setShowConfirmation(false);
     setShowWorkFloor(false);
-    setShowLanguageSelect(false);
     setShowPreview(false);
+    setShowLanguageSelect(true);
+    setOrbState('speaking');
+
+    // Spoken prompt asking for preferred language
+    voiceService.speak('Aap video kis language mein banwana chahte hain? English ya Urdu?', () => {
+      setOrbState('idle');
+    });
+  };
+
+  /**
+   * REQUIRED FLOW STEP 2:
+   * User clicks "English" or "Urdu" on the question card.
+   * Stores video_language, disables buttons to prevent double clicks, then starts the pipeline.
+   */
+  const handleLanguageSelected = async (chosenLanguage: VideoLanguage) => {
+    setVideoLanguage(chosenLanguage);
+    setShowLanguageSelect(false);
+    setOrbState('thinking');
 
     try {
-      // Simulate intelligent parsing via submitCommand stub
-      const job = await submitCommand(commandText);
+      // Pass video_language directly to the agent / orchestrator pipeline
+      const job = await submitCommand(pendingPrompt, chosenLanguage);
       setActiveJob(job);
       setOrbState('speaking');
 
@@ -187,6 +192,43 @@ export function App() {
       setOrbState('idle');
     }
   };
+
+  // Automated testing / screenshot hooks
+  useEffect(() => {
+    (window as any).__triggerListening = (text: string) => {
+      setErrorState(null);
+      setOrbState('listening');
+      setTranscript(text);
+    };
+    (window as any).__triggerPrompt = (text: string) => {
+      processPrompt(text);
+    };
+    (window as any).__selectVideoLanguage = (lang: VideoLanguage) => {
+      handleLanguageSelected(lang);
+    };
+    (window as any).__triggerConfirmation = (text: string, optionalLang?: VideoLanguage) => {
+      if (optionalLang) {
+        setPendingPrompt(text);
+        setTranscript(text);
+        handleLanguageSelected(optionalLang);
+      } else {
+        processPrompt(text);
+      }
+    };
+    (window as any).__triggerPreview = (topic: string, lang: VideoLanguage = 'English') => {
+      const initialJob = generateMockJob(topic, 'both', 'reel', topic, 'now', lang);
+      setActiveJob(initialJob);
+      setVideoLanguage(lang);
+      setShowConfirmation(false);
+      setShowWorkFloor(false);
+      setShowLanguageSelect(false);
+      setShowPreview(true);
+      setOrbState('done');
+    };
+    (window as any).__openHistory = () => {
+      setIsHistoryOpen(true);
+    };
+  }, [pendingPrompt]);
 
   // Advocate approves the Confirmation Card
   const handleApproveConfirmation = async (data: {
@@ -219,55 +261,42 @@ export function App() {
     await approveJob(updatedJob.id);
   };
 
-  // Tiny office completes initial reel/post draft: prompt for language choice
+  /**
+   * Tiny office completes reel generation in the pre-selected language.
+   * Directly finalizes and opens the Preview modal (NO second language choice step!).
+   */
   const handleWorkFloorComplete = () => {
     setShowWorkFloor(false);
-    // When reel finishes generating, do NOT finalize immediately. Show language choice UI
     if (activeJob) {
-      setShowLanguageSelect(true);
-      setOrbState('thinking');
-      voiceService.speak(
-        'Reel draft generated. Please select your preferred voiceover language: Urdu or English.',
-        () => {
-          setOrbState('idle');
-        }
-      );
+      const langKey = (activeJob.video_language || videoLanguage) === 'Urdu' ? 'urdu' : 'english';
+      const finalized = finalizeReelForLanguage(activeJob, langKey);
+      setActiveJob(finalized);
+      setShowPreview(true);
+      setOrbState('speaking');
+
+      const speakMsg = langKey === 'urdu'
+        ? (finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے قانونی حقوق سے باخبر رہیں۔')
+        : 'Sir, your reel, statutory references, and hashtags are ready for review.';
+
+      voiceService.speak(speakMsg, () => {
+        setOrbState('done');
+      });
     } else {
       setShowPreview(true);
       setOrbState('done');
     }
   };
 
-  // User chooses Urdu Voiceover or English Voiceover
-  const handleLanguageSelected = (chosenLanguage: 'urdu' | 'english') => {
-    if (!activeJob) return;
-
-    // Synthesize full reel with voiceover, on-screen typography, Pakistani laws, and smart hashtags
-    const finalized = finalizeReelForLanguage(activeJob, chosenLanguage);
-    setActiveJob(finalized);
-    setShowLanguageSelect(false);
-    setShowPreview(true);
-    setOrbState('speaking');
-
-    // Spoken audio confirmation uses Urdu voice when Urdu Voiceover is selected, English when English is selected
-    const speakMsg = chosenLanguage === 'urdu'
-      ? (finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے قانونی حقوق سے باخبر رہیں۔')
-      : 'Sir, your reel, statutory references, and hashtags are ready for review.';
-
-    voiceService.speak(speakMsg, () => {
-      setOrbState('done');
-    });
-  };
-
-  // Switch language directly from PreviewModal
+  // Switch language directly inside PreviewModal
   const handleLanguageSwitchInPreview = (newLanguage: 'urdu' | 'english') => {
     if (!activeJob) return;
     const finalized = finalizeReelForLanguage(activeJob, newLanguage);
     setActiveJob(finalized);
+    setVideoLanguage(newLanguage === 'urdu' ? 'Urdu' : 'English');
     if (newLanguage === 'urdu') {
       voiceService.speak(finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔');
     } else {
-      voiceService.speak('Switched to English Voiceover narration.');
+      voiceService.speak('Switched to English narration.');
     }
   };
 
@@ -306,6 +335,7 @@ export function App() {
     setShowWorkFloor(false);
     setShowConfirmation(false);
     setActiveJob(null);
+    setPendingPrompt('');
     setTranscript('');
     setOrbState('idle');
   };
@@ -316,10 +346,12 @@ export function App() {
       record.platform,
       record.format,
       record.title,
-      'now'
+      'now',
+      'English'
     );
     const finalized = finalizeReelForLanguage(rawJob, 'english');
     setActiveJob(finalized);
+    setVideoLanguage('English');
     setShowConfirmation(false);
     setShowWorkFloor(false);
     setShowLanguageSelect(false);
@@ -332,7 +364,7 @@ export function App() {
     voiceService.setLanguageMode(mode);
   };
 
-  const hasActiveJob = showConfirmation || showWorkFloor || showLanguageSelect || showPreview;
+  const hasActiveJob = showLanguageSelect || showConfirmation || showWorkFloor || showPreview;
 
   return (
     <div
@@ -405,8 +437,22 @@ export function App() {
           />
         </section>
 
-        {/* 3. Confirmation Card (Step 2) */}
+        {/* STEP 1: Pre-generation Language Choice Question */}
         <AnimatePresence mode="wait">
+          {showLanguageSelect && (
+            <motion.section
+              key="language-question-step"
+              aria-label="Reel Delivery Language Question"
+              className="w-full"
+            >
+              <ReelLanguageSelector
+                promptText={pendingPrompt || transcript}
+                onSelectLanguage={handleLanguageSelected}
+              />
+            </motion.section>
+          )}
+
+          {/* STEP 2: Confirmation Card with selected videoLanguage badge */}
           {showConfirmation && activeJob && (
             <motion.section
               key="confirmation-step"
@@ -419,16 +465,18 @@ export function App() {
                 initialPlatform={activeJob.platform}
                 initialFormat={activeJob.format}
                 initialSchedule={activeJob.schedule}
+                videoLanguage={activeJob.video_language || videoLanguage}
                 onApprove={handleApproveConfirmation}
                 onChange={() => {
                   setShowConfirmation(false);
+                  setShowLanguageSelect(true);
                   setOrbState('idle');
                 }}
               />
             </motion.section>
           )}
 
-          {/* 4. Tiny Office Work Floor (Step 3) */}
+          {/* STEP 3: Tiny Office Work Floor (Assembling in chosen video_language) */}
           {showWorkFloor && activeJob && (
             <motion.section
               key="workfloor-step"
@@ -442,21 +490,7 @@ export function App() {
             </motion.section>
           )}
 
-          {/* 5. Language Choice After Reel Is Created (TASK 1) */}
-          {showLanguageSelect && activeJob && (
-            <motion.section
-              key="language-selection-step"
-              aria-label="Reel Language Choice"
-              className="w-full"
-            >
-              <ReelLanguageSelector
-                topic={activeJob.detectedTopic}
-                onSelectLanguage={handleLanguageSelected}
-              />
-            </motion.section>
-          )}
-
-          {/* 6. Realistic Phone Preview & Final Publication (Step 4) */}
+          {/* STEP 4: Realistic Phone Preview & Final Publication */}
           {showPreview && activeJob && (
             <motion.section
               key="preview-step"
@@ -498,7 +532,7 @@ export function App() {
         onStartListening={handleStartListening}
         onSubmitListening={handleSubmitListening}
         onCancelListening={handleCancelListening}
-        onSubmitTextCommand={processCommandText}
+        onSubmitTextCommand={processPrompt}
       />
 
       {/* 8. History Slide-over Drawer */}
@@ -507,7 +541,7 @@ export function App() {
         onClose={() => setIsHistoryOpen(false)}
         records={historyList}
         onSelectRecord={handleSelectHistoryRecord}
-        onRerunTopic={(topic) => processCommandText(topic)}
+        onRerunTopic={(topic) => processPrompt(topic)}
       />
     </div>
   );

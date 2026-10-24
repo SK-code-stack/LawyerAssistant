@@ -344,7 +344,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
               </h3>
             </div>
             <p className="text-xs text-[#9AA4B8] mt-0.5">
-              6 autonomous agents assembling your {job.format === 'both' ? 'post & reel' : job.format} for {job.platform === 'both' ? 'Instagram & Facebook' : job.platform}
+              6 autonomous agents assembling your {job.format === 'both' ? 'post & reel' : job.format} in {job.video_language || 'English'} for {job.platform === 'both' ? 'Instagram & Facebook' : job.platform}
             </p>
           </div>
 

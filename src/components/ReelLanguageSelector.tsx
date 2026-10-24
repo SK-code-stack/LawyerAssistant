@@ -1,53 +1,30 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Volume2, Sparkles, Globe, Compass, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { Volume2, Sparkles, Globe, ShieldCheck, Loader2 } from 'lucide-react';
+import { VideoLanguage } from '../types';
 
 interface ReelLanguageSelectorProps {
-  topic: string;
-  onSelectLanguage: (language: 'urdu' | 'english') => void;
+  promptText: string;
+  onSelectLanguage: (language: VideoLanguage) => void;
+  onCancel?: () => void;
 }
 
 export const ReelLanguageSelector: React.FC<ReelLanguageSelectorProps> = ({
-  topic,
+  promptText,
   onSelectLanguage,
 }) => {
-  const [selectedLanguage, setSelectedLanguage] = useState<'urdu' | 'english' | null>(null);
+  const [selectedLanguage, setSelectedLanguage] = useState<VideoLanguage | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [progressPercent, setProgressPercent] = useState(15);
-  const [statusMessage, setStatusMessage] = useState('Initializing production engine...');
 
-  const handleChoose = (language: 'urdu' | 'english') => {
-    if (isProcessing) return; // Guard against duplicate clicks
-    setSelectedLanguage(language);
+  const handleChoose = (language: VideoLanguage) => {
+    if (isProcessing) return; // Prevent double clicks
     setIsProcessing(true);
+    setSelectedLanguage(language);
 
-    const stages = language === 'urdu'
-      ? [
-          { pct: 28, text: 'اردو وائس اوور تیار کیا جا رہا ہے (Synthesizing Urdu Chambers Voiceover)...' },
-          { pct: 58, text: 'متعلقہ پاکستانی قوانین و دفعات کا تجزیہ جاری ہے (Analyzing Pakistani Law Statutes)...' },
-          { pct: 84, text: 'ایشین سامعین کے لیے 5 اسمارٹ ہیش ٹیگز تیار کیے جا رہے ہیں (Compiling Asian Audience Hashtags)...' },
-          { pct: 100, text: 'ریل اور قانونی کیپشن مکمل (Finalizing Urdu Master Reel)...' },
-        ]
-      : [
-          { pct: 28, text: 'Synthesizing English Chambers voiceover audio track...' },
-          { pct: 58, text: 'Cross-referencing Pakistani statutes and section numbers...' },
-          { pct: 84, text: 'Targeting global audience with 5 non-spammy hashtags...' },
-          { pct: 100, text: 'Finalizing English master reel graphics & captions...' },
-        ];
-
-    let currentStage = 0;
-    const interval = setInterval(() => {
-      if (currentStage < stages.length) {
-        setProgressPercent(stages[currentStage].pct);
-        setStatusMessage(stages[currentStage].text);
-        currentStage++;
-      } else {
-        clearInterval(interval);
-        setTimeout(() => {
-          onSelectLanguage(language);
-        }, 400);
-      }
-    }, 450);
+    // Give visual tactile feedback then kick off pipeline with chosen language
+    setTimeout(() => {
+      onSelectLanguage(language);
+    }, 350);
   };
 
   return (
@@ -66,90 +43,93 @@ export const ReelLanguageSelector: React.FC<ReelLanguageSelectorProps> = ({
         <div className="text-center mb-6">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-[#16223A] border border-[#C8A24A]/30 text-[#DFBE6E] text-[11px] font-semibold uppercase tracking-wider mb-2.5">
             <Sparkles className="w-3.5 h-3.5 text-[#C8A24A]" />
-            <span>Reel Draft Generated · Language Selection</span>
+            <span>Chambers Production Setup · زبان کا انتخاب</span>
           </div>
+
+          {/* The Exact Question Required */}
           <h3 className="font-serif text-xl sm:text-2xl font-bold text-[#F3EEE3] tracking-wide">
-            Select Reel Audio & Script Language
+            Aap video kis language mein banwana chahte hain?
           </h3>
           <p className="text-xs sm:text-sm text-[#9AA4B8] mt-1.5 max-w-md mx-auto leading-relaxed">
-            The voiceover, on-screen statutory citations, and smart hashtags will be rendered in your selected language:
+            Please choose your video delivery language before the AI agents start drafting:
           </p>
-          <div className="mt-2 text-xs text-[#C8A24A] font-medium bg-[#0A1020]/70 py-1 px-3 rounded-lg border border-white/[0.06] inline-block max-w-full truncate">
-            Topic: &ldquo;{topic}&rdquo;
-          </div>
+
+          {/* User's Prompt Preview */}
+          {promptText && (
+            <div className="mt-2.5 text-xs text-[#DFBE6E] font-medium bg-[#0A1020]/75 py-1.5 px-3.5 rounded-lg border border-white/[0.08] inline-block max-w-full truncate">
+              Prompt: &ldquo;{promptText}&rdquo;
+            </div>
+          )}
         </div>
 
-        {/* Loading / Progress State when generating */}
-        {isProcessing ? (
-          <div className="py-6 px-4 bg-[#0A1020]/90 rounded-xl border border-[#C8A24A]/30 space-y-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#DFBE6E] flex items-center space-x-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#3FB68B] animate-ping" />
-                <span>Generating {selectedLanguage === 'urdu' ? 'Urdu' : 'English'} Master Reel</span>
-              </span>
-              <span className="text-[#C8A24A] font-mono font-bold">{progressPercent}%</span>
+        {/* Action Buttons: English and Urdu */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
+          {/* Button 1: English */}
+          <button
+            type="button"
+            onClick={() => handleChoose('English')}
+            disabled={isProcessing}
+            className={`group relative flex flex-col items-center justify-center p-4 sm:p-5 rounded-xl border-2 transition-all min-h-[120px] text-center shadow-[0_4px_15px_rgba(0,0,0,0.3)] ${
+              selectedLanguage === 'English'
+                ? 'border-[#4DE3FF] bg-[#16223A] ring-2 ring-[#4DE3FF]/50 scale-[0.99]'
+                : isProcessing
+                ? 'opacity-40 cursor-not-allowed border-white/10 bg-[#16223A]/50'
+                : 'border-[#C8A24A]/60 bg-[#16223A] hover:bg-[#1C2B4A] hover:border-[#DFBE6E] active:scale-[0.98]'
+            } focus:outline-none focus:ring-2 focus:ring-[#C8A24A]`}
+          >
+            <div className="w-10 h-10 rounded-full bg-[#4DE3FF]/20 border border-[#4DE3FF]/40 flex items-center justify-center mb-2 text-[#4DE3FF] group-hover:scale-110 transition-transform">
+              <Globe className="w-5 h-5 text-[#4DE3FF]" />
             </div>
+            <span className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] group-hover:text-[#4DE3FF] transition-colors leading-tight">
+              English
+            </span>
+            <span className="text-xs text-[#4DE3FF] font-sans font-medium mt-0.5">
+              Global Reach
+            </span>
+            <span className="text-[11px] text-[#9AA4B8] mt-1.5 leading-snug">
+              English spoken dialogue &bull; All text in English &bull; Global hashtags
+            </span>
+            {isProcessing && selectedLanguage === 'English' && (
+              <div className="mt-2 flex items-center space-x-1.5 text-xs text-[#4DE3FF]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Starting pipeline...</span>
+              </div>
+            )}
+          </button>
 
-            {/* Progress Bar */}
-            <div className="w-full bg-[#16223A] h-2.5 rounded-full overflow-hidden border border-white/10 p-[1px]">
-              <motion.div
-                className="h-full bg-gradient-to-r from-[#C8A24A] via-[#DFBE6E] to-[#3FB68B] rounded-full shadow-[0_0_12px_rgba(200,162,74,0.5)]"
-                initial={{ width: '10%' }}
-                animate={{ width: `${progressPercent}%` }}
-                transition={{ duration: 0.3 }}
-              />
+          {/* Button 2: Urdu */}
+          <button
+            type="button"
+            onClick={() => handleChoose('Urdu')}
+            disabled={isProcessing}
+            className={`group relative flex flex-col items-center justify-center p-4 sm:p-5 rounded-xl border-2 transition-all min-h-[120px] text-center shadow-[0_4px_15px_rgba(0,0,0,0.3)] ${
+              selectedLanguage === 'Urdu'
+                ? 'border-[#DFBE6E] bg-[#16223A] ring-2 ring-[#DFBE6E]/50 scale-[0.99]'
+                : isProcessing
+                ? 'opacity-40 cursor-not-allowed border-white/10 bg-[#16223A]/50'
+                : 'border-[#C8A24A]/60 bg-[#16223A] hover:bg-[#1C2B4A] hover:border-[#DFBE6E] active:scale-[0.98]'
+            } focus:outline-none focus:ring-2 focus:ring-[#C8A24A]`}
+          >
+            <div className="w-10 h-10 rounded-full bg-[#C8A24A]/20 border border-[#C8A24A]/40 flex items-center justify-center mb-2 text-[#DFBE6E] group-hover:scale-110 transition-transform">
+              <Volume2 className="w-5 h-5 text-[#C8A24A]" />
             </div>
-
-            <p className="text-xs text-[#F3EEE3] text-center font-medium animate-pulse">
-              {statusMessage}
-            </p>
-          </div>
-        ) : (
-          /* The Two Clear Action Buttons */
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-            {/* Button 1: Urdu Voiceover */}
-            <button
-              type="button"
-              onClick={() => handleChoose('urdu')}
-              disabled={isProcessing}
-              className="group relative flex flex-col items-center justify-center p-4 sm:p-5 rounded-xl border-2 border-[#C8A24A]/60 bg-[#16223A] hover:bg-[#1C2B4A] hover:border-[#DFBE6E] transition-all min-h-[110px] text-center shadow-[0_4px_15px_rgba(0,0,0,0.3)] active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-            >
-              <div className="w-10 h-10 rounded-full bg-[#C8A24A]/20 border border-[#C8A24A]/40 flex items-center justify-center mb-2.5 text-[#DFBE6E] group-hover:scale-110 transition-transform">
-                <Volume2 className="w-5 h-5 text-[#C8A24A]" />
+            <span className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] group-hover:text-[#DFBE6E] transition-colors leading-tight">
+              Urdu
+            </span>
+            <span className="text-xs text-[#DFBE6E] font-serif font-medium mt-0.5">
+              اردو وائس اوور &bull; Asian Reach
+            </span>
+            <span className="text-[11px] text-[#9AA4B8] mt-1.5 leading-snug">
+              Urdu spoken voiceover &bull; English post text &bull; Asian audience tags
+            </span>
+            {isProcessing && selectedLanguage === 'Urdu' && (
+              <div className="mt-2 flex items-center space-x-1.5 text-xs text-[#DFBE6E]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Starting pipeline...</span>
               </div>
-              <span className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] group-hover:text-[#DFBE6E] transition-colors leading-tight">
-                Urdu Voiceover
-              </span>
-              <span className="text-xs text-[#DFBE6E] font-serif font-medium mt-0.5">
-                اردو وائس اوور
-              </span>
-              <span className="text-[10px] text-[#9AA4B8] mt-1.5 leading-snug">
-                Asian Audience · Regional Law References & 5 Relevant Hashtags
-              </span>
-            </button>
-
-            {/* Button 2: English Voiceover */}
-            <button
-              type="button"
-              onClick={() => handleChoose('english')}
-              disabled={isProcessing}
-              className="group relative flex flex-col items-center justify-center p-4 sm:p-5 rounded-xl border-2 border-[#C8A24A]/60 bg-[#16223A] hover:bg-[#1C2B4A] hover:border-[#DFBE6E] transition-all min-h-[110px] text-center shadow-[0_4px_15px_rgba(0,0,0,0.3)] active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-            >
-              <div className="w-10 h-10 rounded-full bg-[#4DE3FF]/20 border border-[#4DE3FF]/40 flex items-center justify-center mb-2.5 text-[#4DE3FF] group-hover:scale-110 transition-transform">
-                <Globe className="w-5 h-5 text-[#4DE3FF]" />
-              </div>
-              <span className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] group-hover:text-[#4DE3FF] transition-colors leading-tight">
-                English Voiceover
-              </span>
-              <span className="text-xs text-[#4DE3FF] font-sans font-medium mt-0.5">
-                Global Professional
-              </span>
-              <span className="text-[10px] text-[#9AA4B8] mt-1.5 leading-snug">
-                Global Audience · Statutory Citations & 5 Broad Legal Hashtags
-              </span>
-            </button>
-          </div>
-        )}
+            )}
+          </button>
+        </div>
 
         {/* Chambers Trust Footer */}
         <div className="mt-5 pt-3.5 border-t border-white/[0.08] flex items-center justify-between text-[10px] text-[#9AA4B8]">

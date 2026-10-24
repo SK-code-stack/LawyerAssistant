@@ -1,5 +1,6 @@
-import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice, VideoLanguage } from '../types';
 import { analyzePakistanLawReference, generateSmartHashtags } from './pakistanLawEngine';
+import { finalizeReelForLanguage } from './reelGenerator';
 
 export const INITIAL_HISTORY: HistoryRecord[] = [
   {
@@ -258,7 +259,10 @@ export function translateLegalCommand(text: string): { translation: string; targ
   }
 }
 
-export function parseSpokenCommand(command: string): {
+export function parseSpokenCommand(
+  command: string,
+  video_language: VideoLanguage = 'English'
+): {
   platform: PlatformChoice;
   format: FormatChoice;
   topic: string;
@@ -317,10 +321,12 @@ export function parseSpokenCommand(command: string): {
     }
   }
 
-  // Conversational response from the Chief of Staff
+  // Conversational response from the Chief of Staff reflecting video_language
   const formatText = format === 'both' ? 'a post and reel' : `a ${format}`;
   const platformText = platform === 'both' ? 'Instagram and Facebook' : platform === 'instagram' ? 'Instagram' : 'Facebook';
-  const avatarReply = `Understood, Rana Sahib. I have drafted ${formatText} on "${topic}" for ${platformText}. Please review and approve.`;
+  const avatarReply = video_language === 'Urdu'
+    ? `Understood, Rana Sahib. Preparing ${formatText} on "${topic}" for ${platformText} with Urdu voiceover and English on-screen law presentation.`
+    : `Understood, Rana Sahib. Preparing ${formatText} on "${topic}" for ${platformText} in English. Please review and approve.`;
 
   return {
     platform,
@@ -335,42 +341,32 @@ export function generateMockJob(
   platform: PlatformChoice,
   format: FormatChoice,
   topic: string,
-  schedule: ScheduleChoice
+  schedule: ScheduleChoice,
+  video_language: VideoLanguage = 'English'
 ): SocialJob {
+  const langKey = video_language === 'Urdu' ? 'urdu' : 'english';
   const lawResult = analyzePakistanLawReference(`${topic} ${transcript}`);
-  const hashtags = generateSmartHashtags(topic, 'english');
+  const hashtags = generateSmartHashtags(topic, langKey);
   const lawSection = lawResult ? `\n\n📌 ${lawResult.textEn}` : '';
 
-  return {
+  const initialJob: SocialJob = {
     id: `JOB-${Date.now().toString().slice(-4)}`,
     transcript,
     detectedTopic: topic,
-    avatarReply: `I have prepared the publication draft for "${topic}". All Bar Council advertising guidelines have been strictly complied with.`,
+    avatarReply: video_language === 'Urdu'
+      ? `I have prepared the publication draft for "${topic}" with Urdu voiceover and English presentation. All Bar Council advertising guidelines have been strictly complied with.`
+      : `I have prepared the publication draft for "${topic}" in English. All Bar Council advertising guidelines have been strictly complied with.`,
     platform,
     format,
     schedule,
     progress: 0,
     activeAgentIndex: 0,
-    reelLanguage: 'english',
-    voiceoverAudioLabel: 'Original Audio · Rana Shujaa Farooq Adv High Court (English Voiceover)',
-    caption: `⚖️ LEGAL AWARENESS: ${topic.toUpperCase()}
-
-A common misconception among families is that obtaining a decree requires years of protracted litigation. 
-
-Under Section 10(4) of the Family Courts Act 1964, when pre-trial reconciliation fails between the parties, the learned Family Judge has a mandatory statutory obligation to pass a decree forthwith.
-
-Key points to remember:
-1. Reconciliation proceedings cannot be prolonged indefinitely.
-2. The decree is conclusive on the same day if reconciliation fails.
-3. Claims for dower, interim maintenance, and child visitation proceed independently without impeding the decree.${lawSection}
-
-Rana Shujaa Farooq Adv High Court
-Advocates and Legal Consult
-High Court Bar Association, Lahore
-Ensuring Trust | Privacy | Completion
-📍 Chambers: 4-Turner Road, Near High Court, Lahore
-
-${hashtags.join(' ')}`,
+    video_language,
+    reelLanguage: langKey,
+    voiceoverAudioLabel: langKey === 'urdu'
+      ? 'Urdu Voiceover · Rana Shujaa Farooq Adv High Court'
+      : 'English Voiceover · Rana Shujaa Farooq Adv High Court',
+    caption: '',
     hashtags,
     statuteReference: lawResult ? `${lawResult.statuteName} (${lawResult.sectionNumber})` : 'Family Courts Act 1964, Section 10(4)',
     pakistanLawReference: lawResult ? lawResult.textEn : null,
@@ -386,4 +382,6 @@ ${hashtags.join(' ')}`,
       barRegPassed: true,
     },
   };
+
+  return finalizeReelForLanguage(initialJob, langKey);
 }

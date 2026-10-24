@@ -111,6 +111,7 @@ ${hashtags.join(' ')}`;
 
   const synthesizedJob: SocialJob = {
     ...job,
+    video_language: language === 'urdu' ? 'Urdu' : 'English',
     reelLanguage: language,
     // Spoken-only script for TTS:
     voiceoverScript: spokenVoiceoverScript,

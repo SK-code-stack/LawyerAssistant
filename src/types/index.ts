@@ -11,6 +11,7 @@ export type FormatChoice = 'post' | 'reel' | 'both';
 export type ScheduleChoice = 'now' | 'evening' | 'pick_time';
 export type LanguageMode = 'auto' | 'urdu' | 'english';
 export type ReelLanguage = 'urdu' | 'english';
+export type VideoLanguage = 'English' | 'Urdu';
 
 export type AgentRole =
   | 'researcher'
@@ -48,6 +49,7 @@ export interface SocialJob {
   caption: string;
   hashtags: string[];
   statuteReference: string;
+  video_language?: VideoLanguage;
   reelLanguage?: 'urdu' | 'english';
   voiceoverScript?: string; // Internal spoken narration in Urdu or English for TTS only - NEVER shown in post UI
   scriptText?: string;
