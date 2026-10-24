@@ -215,6 +215,7 @@ export function App() {
     topic: string;
     platform: PlatformChoice;
     format: FormatChoice;
+    duration?: number;
     schedule: ScheduleChoice;
     customTime?: string;
   }) => {
@@ -229,6 +230,7 @@ export function App() {
         topic: data.topic,
         platform: data.platform,
         format: data.format,
+        duration: data.duration,
         schedule: data.schedule,
         customTime: data.customTime,
       });
@@ -403,6 +405,7 @@ export function App() {
                 initialTopic={activeJob.detectedTopic}
                 initialPlatform={activeJob.platform}
                 initialFormat={activeJob.format}
+                initialDuration={activeJob.duration || activeJob.videoDuration || 10}
                 initialSchedule={activeJob.schedule}
                 onApprove={handleApproveConfirmation}
                 onChange={() => {

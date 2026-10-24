@@ -8,11 +8,13 @@ interface ConfirmationCardProps {
   initialTopic: string;
   initialPlatform: PlatformChoice;
   initialFormat: FormatChoice;
+  initialDuration?: number;
   initialSchedule: ScheduleChoice;
   onApprove: (data: {
     topic: string;
     platform: PlatformChoice;
     format: FormatChoice;
+    duration?: number;
     schedule: ScheduleChoice;
     customTime?: string;
   }) => void;
@@ -24,6 +26,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialTopic,
   initialPlatform,
   initialFormat,
+  initialDuration = 10,
   initialSchedule,
   onApprove,
   onChange,
@@ -31,6 +34,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   const [topic, setTopic] = useState(initialTopic);
   const [platform, setPlatform] = useState<PlatformChoice>(initialPlatform);
   const [format, setFormat] = useState<FormatChoice>(initialFormat);
+  const [duration, setDuration] = useState<number>(initialDuration);
   const [schedule, setSchedule] = useState<ScheduleChoice>(initialSchedule);
   const [customTime, setCustomTime] = useState('18:00');
 
@@ -39,6 +43,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
       topic: topic.trim() || initialTopic,
       platform,
       format,
+      duration: format === 'post' ? undefined : duration,
       schedule,
       customTime: schedule === 'pick_time' ? customTime : undefined,
     });
@@ -134,6 +139,58 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
               })}
             </div>
           </div>
+
+          {/* 2b. Reel Duration Control (10s to 90s, default 10s) */}
+          {(format === 'reel' || format === 'both') && (
+            <div className="bg-[#0A1020] p-3 sm:p-3.5 rounded-xl border border-white/[0.06] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] flex items-center space-x-1.5">
+                  <Video className="w-3.5 h-3.5 text-[#C8A24A]" />
+                  <span>Reel Duration:</span>
+                  <span className="text-[#DFBE6E] font-bold text-sm">{duration}s</span>
+                </label>
+                <span className="text-[10px] text-[#3FB68B] font-medium bg-[#3FB68B]/10 px-2 py-0.5 rounded border border-[#3FB68B]/20">
+                  {duration - 3}s AI Scene + 3s Chambers Outro
+                </span>
+              </div>
+
+              {/* Quick Presets */}
+              <div className="grid grid-cols-5 gap-1.5">
+                {[10, 15, 30, 60, 90].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setDuration(sec)}
+                    className={`py-1.5 text-xs font-semibold rounded-lg transition-all text-center ${
+                      duration === sec
+                        ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/50 shadow-[0_0_8px_rgba(200,162,74,0.2)]'
+                        : 'text-[#9AA4B8] hover:text-[#F3EEE3] bg-white/[0.02] border border-transparent'
+                    }`}
+                  >
+                    {sec === 10 ? '10s (Def)' : sec === 90 ? '90s (Max)' : `${sec}s`}
+                  </button>
+                ))}
+              </div>
+
+              {/* Slider */}
+              <div className="space-y-1 pt-1">
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  step={5}
+                  value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                  className="w-full h-1.5 bg-[#16223A] rounded-lg appearance-none cursor-pointer accent-[#C8A24A]"
+                />
+                <div className="flex justify-between text-[10px] text-[#9AA4B8]">
+                  <span>Min: 10s (Default)</span>
+                  <span className="text-[#C8A24A]">Free Choice: 10s–90s</span>
+                  <span>Max: 90s (Cost Guard)</span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 3. Topic: Editable Input */}
           <div>

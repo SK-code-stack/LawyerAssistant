@@ -40,6 +40,8 @@ export interface SocialJob {
   avatarReply: string;
   platform: PlatformChoice;
   format: FormatChoice;
+  duration?: number;
+  videoDuration?: number;
   schedule: ScheduleChoice;
   scheduledTimeText?: string;
   progress: number;

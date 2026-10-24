@@ -82,6 +82,7 @@ export const api = {
       topic: string;
       platform: PlatformChoice;
       format: FormatChoice;
+      duration?: number;
       schedule: ScheduleChoice;
       customTime?: string;
     }
