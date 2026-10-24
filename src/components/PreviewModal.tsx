@@ -158,17 +158,33 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
                   {/* Post Visual Content */}
                   {isReel ? (
-                    // 9:16 Simulated Reel Player
+                    // 9:16 Reel Player (Exact 10 Seconds: 7s Prompt + 3s Chambers Outro)
                     <div className="relative aspect-[4/5] bg-gradient-to-b from-[#111A2E] via-[#0A1020] to-[#050811] flex flex-col justify-between p-4 overflow-hidden border-y border-white/[0.04]">
-                      {/* Reel Video Simulation Background Artwork */}
-                      <div className="absolute inset-0 opacity-25">
-                        <div className="w-full h-full bg-[radial-gradient(circle_at_50%_40%,#C8A24A_0%,transparent_60%)]" />
-                      </div>
+                      {/* Reel Video Simulation Background Artwork or Real Media */}
+                      {job.mediaUrl && job.mediaUrl.endsWith('.mp4') ? (
+                        <video
+                          src={job.mediaUrl}
+                          autoPlay={isPlayingReel}
+                          loop
+                          muted
+                          playsInline
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ) : job.mediaUrl ? (
+                        <div className="absolute inset-0">
+                          <img src={job.mediaUrl} alt="10s Reel Preview" className="w-full h-full object-cover opacity-60" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#0A1020] via-transparent to-black/60" />
+                        </div>
+                      ) : (
+                        <div className="absolute inset-0 opacity-25">
+                          <div className="w-full h-full bg-[radial-gradient(circle_at_50%_40%,#C8A24A_0%,transparent_60%)]" />
+                        </div>
+                      )}
 
                       {/* Top Reel Badge */}
                       <div className="relative flex items-center justify-between z-10">
-                        <span className="px-2 py-0.5 rounded bg-black/60 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
-                          REEL · 0:58
+                        <span className="px-2 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
+                          REEL · 0:10 (7s + 3s Outro)
                         </span>
                         <button
                           onClick={() => setIsPlayingReel(!isPlayingReel)}
@@ -181,13 +197,13 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                       {/* Kinetic Center Quote */}
                       <div className="relative z-10 my-auto text-center px-2">
                         <span className="text-[10px] uppercase tracking-widest text-[#C8A24A] font-semibold block mb-1">
-                          Family Courts Act 1964
+                          {job.statuteReference || 'Family Courts Act 1964'}
                         </span>
                         <h4 className="font-serif text-lg font-bold text-[#F3EEE3] leading-tight drop-shadow-md">
                           {job.previewGraphic.title}
                         </h4>
-                        <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/80 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
-                          Section 10(4) Statutory Analysis
+                        <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/90 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
+                          7s Scenario + 3s Chambers Bumper
                         </div>
                       </div>
 
@@ -203,36 +219,44 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   ) : (
                     // Editorial Square Post Graphic
                     <div className="aspect-[1/1] bg-[#111A2E] p-4 flex flex-col justify-between relative border-y border-white/[0.04] overflow-hidden">
-                      <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A24A]/10 rounded-full blur-xl pointer-events-none" />
-                      
-                      {/* Chambers Header */}
-                      <div className="flex items-center justify-between border-b border-[#C8A24A]/25 pb-2">
-                        <span className="text-[9px] uppercase tracking-wider text-[#C8A24A] font-semibold">
-                          Legal Public Notice
-                        </span>
-                        <span className="text-[9px] text-[#9AA4B8]">Chambers of Rana Shujaa Farooq</span>
-                      </div>
+                      {job.mediaUrl ? (
+                        <div className="absolute inset-0">
+                          <img src={job.mediaUrl} alt={job.previewGraphic.title} className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A24A]/10 rounded-full blur-xl pointer-events-none" />
+                          
+                          {/* Chambers Header */}
+                          <div className="flex items-center justify-between border-b border-[#C8A24A]/25 pb-2">
+                            <span className="text-[9px] uppercase tracking-wider text-[#C8A24A] font-semibold">
+                              Legal Public Notice
+                            </span>
+                            <span className="text-[9px] text-[#9AA4B8]">Chambers of Rana Shujaa Farooq</span>
+                          </div>
 
-                      {/* Title & Statutory Highlights */}
-                      <div className="my-auto py-2">
-                        <h4 className="font-serif text-base font-semibold text-[#F3EEE3] leading-snug mb-2">
-                          {job.previewGraphic.title}
-                        </h4>
-                        <ul className="space-y-1.5 text-[10px] text-[#F3EEE3]/80">
-                          {job.previewGraphic.points.map((pt, i) => (
-                            <li key={i} className="flex items-start space-x-1.5">
-                              <span className="text-[#C8A24A] font-bold">▪</span>
-                              <span>{pt}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                          {/* Title & Statutory Highlights */}
+                          <div className="my-auto py-2">
+                            <h4 className="font-serif text-base font-semibold text-[#F3EEE3] leading-snug mb-2">
+                              {job.previewGraphic.title}
+                            </h4>
+                            <ul className="space-y-1.5 text-[10px] text-[#F3EEE3]/80">
+                              {job.previewGraphic.points.map((pt, i) => (
+                                <li key={i} className="flex items-start space-x-1.5">
+                                  <span className="text-[#C8A24A] font-bold">▪</span>
+                                  <span>{pt}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
 
-                      {/* Footer Badge */}
-                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[8px] text-[#9AA4B8]">
-                        <span>{job.previewGraphic.courtCitation}</span>
-                        <span className="text-[#3FB68B]">PBC Certified</span>
-                      </div>
+                          {/* Footer Badge */}
+                          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[8px] text-[#9AA4B8]">
+                            <span>{job.previewGraphic.courtCitation}</span>
+                            <span className="text-[#3FB68B]">PBC Certified</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
 

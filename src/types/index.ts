@@ -44,9 +44,14 @@ export interface SocialJob {
   scheduledTimeText?: string;
   progress: number;
   activeAgentIndex: number;
+  activeAgent?: string;
+  status?: 'draft' | 'queued' | 'processing' | 'completed' | 'published' | 'failed';
+  statusMessage?: string;
   caption: string;
   hashtags: string[];
   statuteReference: string;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'video' | 'none';
   publishedAt?: string;
   previewGraphic: {
     title: string;

@@ -10,13 +10,11 @@ import {
   HistoryRecord,
 } from './types';
 import { INITIAL_HISTORY, parseSpokenCommand, generateMockJob } from './services/mockData';
+import { api, ActiveJobError, QuotaExceededError } from './services/api';
 import {
   startListening,
   stopListening,
   cancelListening,
-  submitCommand,
-  approveJob,
-  publishJob,
   voiceService,
 } from './services/voiceStub';
 import { Header } from './components/Header';
@@ -102,6 +100,13 @@ export function App() {
     (window as any).__openHistory = () => {
       setIsHistoryOpen(true);
     };
+
+    // Load persistent history from Django Neon backend on mount
+    api.fetchHistory().then((records) => {
+      if (records && records.length > 0) {
+        setHistoryList(records);
+      }
+    }).catch(console.warn);
   }, []);
 
   // Voice Recognition Flow
@@ -163,8 +168,8 @@ export function App() {
     setShowPreview(false);
 
     try {
-      // Simulate intelligent parsing via submitCommand stub
-      const job = await submitCommand(commandText);
+      // Connect to Django backend with fallback
+      const job = await api.submitCommand(commandText);
       setActiveJob(job);
       setOrbState('speaking');
 
@@ -174,7 +179,29 @@ export function App() {
       });
 
       setShowConfirmation(true);
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof ActiveJobError) {
+        // Concurrency Lock: Advocate has an active in-progress job
+        setErrorState({
+          type: 'general',
+          message: `${err.message} Automatically resuming ongoing campaign.`,
+        });
+        setActiveJob(err.activeJob);
+        setOrbState('working');
+        setShowWorkFloor(true);
+        return;
+      }
+
+      if (err instanceof QuotaExceededError) {
+        // Daily Quota (1 video & 1 post per day) reached
+        setErrorState({
+          type: 'general',
+          message: err.message,
+        });
+        setOrbState('idle');
+        return;
+      }
+
       setErrorState({
         type: 'general',
         message: 'Could not process command. Please try again.',
@@ -193,25 +220,30 @@ export function App() {
   }) => {
     if (!activeJob) return;
 
-    const updatedJob: SocialJob = {
-      ...activeJob,
-      detectedTopic: data.topic,
-      platform: data.platform,
-      format: data.format,
-      schedule: data.schedule,
-      scheduledTimeText: data.customTime,
-      previewGraphic: {
-        ...activeJob.previewGraphic,
-        title: data.topic,
-      },
-    };
+    try {
+      setShowConfirmation(false);
+      setOrbState('working');
+      setShowWorkFloor(true);
 
-    setActiveJob(updatedJob);
-    setShowConfirmation(false);
-    setOrbState('working');
-    setShowWorkFloor(true);
+      const updatedJob = await api.approveJob(activeJob.id, {
+        topic: data.topic,
+        platform: data.platform,
+        format: data.format,
+        schedule: data.schedule,
+        customTime: data.customTime,
+      });
 
-    await approveJob(updatedJob.id);
+      setActiveJob(updatedJob);
+    } catch (err: any) {
+      if (err instanceof QuotaExceededError) {
+        setErrorState({
+          type: 'general',
+          message: err.message,
+        });
+        setShowWorkFloor(false);
+        setOrbState('idle');
+      }
+    }
   };
 
   // Tiny office completes work
@@ -229,9 +261,9 @@ export function App() {
     if (!activeJob) return;
     setOrbState('done');
 
-    await publishJob(activeJob.id, activeJob.platform);
+    const result = await api.publishJob(activeJob.id, activeJob.caption);
 
-    // Append to history records
+    // Append or refresh history records
     const newRecord: HistoryRecord = {
       id: activeJob.id,
       title: activeJob.detectedTopic,
@@ -247,10 +279,13 @@ export function App() {
       comments: 18,
       views: '1.4K',
       reach: '1.2K',
-      postUrl: activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv',
+      postUrl: result.url || (activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv'),
     };
 
     setHistoryList((prev) => [newRecord, ...prev]);
+
+    // Refresh from database
+    api.fetchHistory().then(setHistoryList).catch(console.warn);
   };
 
   const handleDismissToCommandDesk = () => {

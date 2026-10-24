@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { SocialJob } from '../types';
 import { AGENT_CHARACTERS, CHIEF_OF_STAFF_THOUGHTS } from '../services/mockData';
+import { api } from '../services/api';
 import { Clock, ShieldCheck, Sparkles, CheckCircle2, Bot } from 'lucide-react';
 
 interface WorkFloorProps {
@@ -23,10 +24,25 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
   // If post only, video editor can be marked as bypassed/skipped
   const activeAgentCount = isReel ? 6 : 5;
 
-  // 1. Overall Progress & Chief of Staff Commentary Timer
+  // 1. Overall Progress & Chief of Staff Commentary Timer with Live Backend Polling
   useEffect(() => {
+    let isCompleted = false;
     const startTime = Date.now();
-    const duration = 12000; // 12 seconds realistic simulated pipeline
+    const duration = 12000;
+
+    // Background status polling for Vercel / serverless operations
+    const pollInterval = setInterval(async () => {
+      if (job.id) {
+        const liveStatus = await api.getJobStatus(job.id);
+        if (liveStatus && liveStatus.status === 'completed' && !isCompleted) {
+          isCompleted = true;
+          setProgress(100);
+          clearInterval(progressInterval);
+          clearInterval(pollInterval);
+          setTimeout(onComplete, 800);
+        }
+      }
+    }, 2500);
 
     const progressInterval = setInterval(() => {
       const elapsed = Date.now() - startTime;
@@ -43,8 +59,10 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
       );
       setActiveAgentIndex(currentIdx);
 
-      if (pct >= 100) {
+      if (pct >= 100 && !isCompleted) {
+        isCompleted = true;
         clearInterval(progressInterval);
+        clearInterval(pollInterval);
         setTimeout(onComplete, 1200);
       }
     }, 200);
