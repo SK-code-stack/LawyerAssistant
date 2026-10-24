@@ -1,4 +1,5 @@
 import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+import { analyzePakistanLawReference, generateSmartHashtags } from './pakistanLawEngine';
 
 export const INITIAL_HISTORY: HistoryRecord[] = [
   {
@@ -336,8 +337,10 @@ export function generateMockJob(
   topic: string,
   schedule: ScheduleChoice
 ): SocialJob {
-  const isReel = format === 'reel' || format === 'both';
-  
+  const lawResult = analyzePakistanLawReference(`${topic} ${transcript}`);
+  const hashtags = generateSmartHashtags(topic, 'english');
+  const lawSection = lawResult ? `\n\n📌 ${lawResult.textEn}` : '';
+
   return {
     id: `JOB-${Date.now().toString().slice(-4)}`,
     transcript,
@@ -348,6 +351,8 @@ export function generateMockJob(
     schedule,
     progress: 0,
     activeAgentIndex: 0,
+    reelLanguage: 'english',
+    voiceoverAudioLabel: 'Original Audio · Rana Shujaa Farooq Adv High Court (English Voiceover)',
     caption: `⚖️ LEGAL AWARENESS: ${topic.toUpperCase()}
 
 A common misconception among families is that obtaining a decree requires years of protracted litigation. 
@@ -357,16 +362,18 @@ Under Section 10(4) of the Family Courts Act 1964, when pre-trial reconciliation
 Key points to remember:
 1. Reconciliation proceedings cannot be prolonged indefinitely.
 2. The decree is conclusive on the same day if reconciliation fails.
-3. Claims for dower, interim maintenance, and child visitation proceed independently without impeding the decree.
+3. Claims for dower, interim maintenance, and child visitation proceed independently without impeding the decree.${lawSection}
 
-Consult our chambers for certified statutory procedures.
-
-Rana Shujaa Farooq Adv.
-Advocates and Legal Consultants
+Rana Shujaa Farooq Adv High Court
+Advocates and Legal Consult
 High Court Bar Association, Lahore
-📍 Chambers: 4-Turner Road, Near High Court, Lahore`,
-    hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujaaFarooqAdv'],
-    statuteReference: 'Family Courts Act 1964, Section 10(4)',
+Ensuring Trust | Privacy | Completion
+📍 Chambers: 4-Turner Road, Near High Court, Lahore
+
+${hashtags.join(' ')}`,
+    hashtags,
+    statuteReference: lawResult ? `${lawResult.statuteName} (${lawResult.sectionNumber})` : 'Family Courts Act 1964, Section 10(4)',
+    pakistanLawReference: lawResult ? lawResult.textEn : null,
     previewGraphic: {
       title: topic,
       subtitle: 'Statutory Procedure & Rights Under Law',
@@ -375,7 +382,7 @@ High Court Bar Association, Lahore
         'Independent preservation of maintenance claims',
         'Certified compliance with Punjab Family Rules',
       ],
-      courtCitation: 'PLD 2021 SC 429 · Lahore High Court',
+      courtCitation: lawResult?.courtCitation || 'PLD 2021 SC 429 · Lahore High Court',
       barRegPassed: true,
     },
   };

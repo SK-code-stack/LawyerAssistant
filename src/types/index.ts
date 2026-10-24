@@ -10,6 +10,7 @@ export type PlatformChoice = 'instagram' | 'facebook' | 'both';
 export type FormatChoice = 'post' | 'reel' | 'both';
 export type ScheduleChoice = 'now' | 'evening' | 'pick_time';
 export type LanguageMode = 'auto' | 'urdu' | 'english';
+export type ReelLanguage = 'urdu' | 'english';
 
 export type AgentRole =
   | 'researcher'
@@ -47,6 +48,10 @@ export interface SocialJob {
   caption: string;
   hashtags: string[];
   statuteReference: string;
+  reelLanguage?: 'urdu' | 'english';
+  scriptText?: string;
+  voiceoverAudioLabel?: string;
+  pakistanLawReference?: string | null;
   publishedAt?: string;
   previewGraphic: {
     title: string;
@@ -79,4 +84,3 @@ export interface HistoryRecord {
   reach?: string;
   postUrl?: string;
 }
-

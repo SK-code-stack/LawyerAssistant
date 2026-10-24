@@ -19,10 +19,12 @@ import {
   publishJob,
   voiceService,
 } from './services/voiceStub';
+import { finalizeReelForLanguage } from './services/reelGenerator';
 import { Header } from './components/Header';
 import { AvatarOrb } from './components/AvatarOrb';
 import { ConfirmationCard } from './components/ConfirmationCard';
 import { WorkFloor } from './components/WorkFloor';
+import { ReelLanguageSelector } from './components/ReelLanguageSelector';
 import { PreviewModal } from './components/PreviewModal';
 import { CommandBar } from './components/CommandBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
@@ -40,6 +42,7 @@ export function App() {
   const [activeJob, setActiveJob] = useState<SocialJob | null>(null);
   const [showConfirmation, setShowConfirmation] = useState<boolean>(false);
   const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);
+  const [showLanguageSelect, setShowLanguageSelect] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(false);
 
   // History & Drawer
@@ -92,10 +95,12 @@ export function App() {
       processCommandText(text);
     };
     (window as any).__triggerPreview = (topic: string) => {
-      const job = generateMockJob(topic, 'both', 'reel', topic, 'now');
-      setActiveJob(job);
+      const initialJob = generateMockJob(topic, 'both', 'reel', topic, 'now');
+      const finalized = finalizeReelForLanguage(initialJob, 'english');
+      setActiveJob(finalized);
       setShowConfirmation(false);
       setShowWorkFloor(false);
+      setShowLanguageSelect(false);
       setShowPreview(true);
       setOrbState('done');
     };
@@ -111,7 +116,7 @@ export function App() {
     setIsSilentWarning(false);
     setOrbState('listening');
 
-    const success = await startListening(languageMode, {
+    await startListening(languageMode, {
       onInterimResult: (currentText) => {
         setTranscript(currentText);
       },
@@ -126,7 +131,6 @@ export function App() {
       },
       onError: (errMessage) => {
         console.warn('Voice notice:', errMessage);
-        // Do not force idle; keep listening active so mobile advocate sees transcript box and controls
       },
       onStateChange: (state) => {
         if (state === 'idle' && orbState === 'listening') {
@@ -160,6 +164,7 @@ export function App() {
     setOrbState('thinking');
     setShowConfirmation(false);
     setShowWorkFloor(false);
+    setShowLanguageSelect(false);
     setShowPreview(false);
 
     try {
@@ -214,14 +219,50 @@ export function App() {
     await approveJob(updatedJob.id);
   };
 
-  // Tiny office completes work
+  // Tiny office completes initial reel/post draft: prompt for language choice
   const handleWorkFloorComplete = () => {
     setShowWorkFloor(false);
+    // When reel finishes generating, do NOT finalize immediately. Show language choice UI
+    if (activeJob) {
+      setShowLanguageSelect(true);
+      setOrbState('thinking');
+      voiceService.speak(
+        'Reel draft generated. Please select your preferred voiceover language: Urdu or English.',
+        () => {
+          setOrbState('idle');
+        }
+      );
+    } else {
+      setShowPreview(true);
+      setOrbState('done');
+    }
+  };
+
+  // User chooses Urdu Voiceover or English Voiceover
+  const handleLanguageSelected = (chosenLanguage: 'urdu' | 'english') => {
+    if (!activeJob) return;
+
+    // Synthesize full reel with voiceover, on-screen typography, Pakistani laws, and 5 smart hashtags
+    const finalized = finalizeReelForLanguage(activeJob, chosenLanguage);
+    setActiveJob(finalized);
+    setShowLanguageSelect(false);
     setShowPreview(true);
     setOrbState('speaking');
-    voiceService.speak('The drafts and Bar Council compliance verifications are ready for your inspection, sir.', () => {
+
+    const speakMsg = chosenLanguage === 'urdu'
+      ? 'حضور، آپ کی ریل اور تمام متعلقہ قانونی حوالے تیار ہیں۔'
+      : 'Sir, your reel, statutory references, and hashtags are ready for review.';
+
+    voiceService.speak(speakMsg, () => {
       setOrbState('done');
     });
+  };
+
+  // Switch language directly from PreviewModal
+  const handleLanguageSwitchInPreview = (newLanguage: 'urdu' | 'english') => {
+    if (!activeJob) return;
+    const finalized = finalizeReelForLanguage(activeJob, newLanguage);
+    setActiveJob(finalized);
   };
 
   // Advocate publishes now
@@ -255,6 +296,7 @@ export function App() {
 
   const handleDismissToCommandDesk = () => {
     setShowPreview(false);
+    setShowLanguageSelect(false);
     setShowWorkFloor(false);
     setShowConfirmation(false);
     setActiveJob(null);
@@ -263,16 +305,18 @@ export function App() {
   };
 
   const handleSelectHistoryRecord = (record: HistoryRecord) => {
-    const job = generateMockJob(
+    const rawJob = generateMockJob(
       record.transcript,
       record.platform,
       record.format,
       record.title,
       'now'
     );
-    setActiveJob(job);
+    const finalized = finalizeReelForLanguage(rawJob, 'english');
+    setActiveJob(finalized);
     setShowConfirmation(false);
     setShowWorkFloor(false);
+    setShowLanguageSelect(false);
     setShowPreview(true);
     setOrbState('done');
   };
@@ -282,7 +326,7 @@ export function App() {
     voiceService.setLanguageMode(mode);
   };
 
-  const hasActiveJob = showConfirmation || showWorkFloor || showPreview;
+  const hasActiveJob = showConfirmation || showWorkFloor || showLanguageSelect || showPreview;
 
   return (
     <div
@@ -294,7 +338,7 @@ export function App() {
           : 'pb-32 lg:pb-0 lg:h-screen lg:overflow-hidden'
       }`}
     >
-      {/* 1. Dignified Law-Firm Header */}
+      {/* 1. Dignified Law-Firm Header with Official Logo & Profile */}
       <Header
         onOpenHistory={() => setIsHistoryOpen(true)}
         historyCount={historyList.length}
@@ -339,7 +383,7 @@ export function App() {
             micVolume={micVolume}
             transcript={transcript}
             isSilentWarning={isSilentWarning}
-            compact={showConfirmation || showWorkFloor || showPreview}
+            compact={hasActiveJob}
             languageMode={languageMode}
             onLanguageChange={handleLanguageChange}
             onTap={() => {
@@ -378,7 +422,7 @@ export function App() {
             </motion.section>
           )}
 
-          {/* 5. Tiny Office Work Floor (Step 3) */}
+          {/* 4. Tiny Office Work Floor (Step 3) */}
           {showWorkFloor && activeJob && (
             <motion.section
               key="workfloor-step"
@@ -388,6 +432,20 @@ export function App() {
               <WorkFloor
                 job={activeJob}
                 onComplete={handleWorkFloorComplete}
+              />
+            </motion.section>
+          )}
+
+          {/* 5. Language Choice After Reel Is Created (TASK 1) */}
+          {showLanguageSelect && activeJob && (
+            <motion.section
+              key="language-selection-step"
+              aria-label="Reel Language Choice"
+              className="w-full"
+            >
+              <ReelLanguageSelector
+                topic={activeJob.detectedTopic}
+                onSelectLanguage={handleLanguageSelected}
               />
             </motion.section>
           )}
@@ -402,6 +460,7 @@ export function App() {
               <PreviewModal
                 job={activeJob}
                 onPublishNow={handlePublishNow}
+                onLanguageSwitch={handleLanguageSwitchInPreview}
                 onEditCaption={(newCap) => {
                   setActiveJob((prev) => (prev ? { ...prev, caption: newCap } : null));
                 }}
