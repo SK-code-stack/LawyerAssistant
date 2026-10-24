@@ -18,7 +18,6 @@ import {
   Volume2,
   Globe,
   ThumbsUp,
-  ShieldCheck,
 } from 'lucide-react';
 
 interface PreviewModalProps {
@@ -43,7 +42,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [activePlatformTab, setActivePlatformTab] = useState<'instagram' | 'facebook'>(
     job.platform === 'facebook' ? 'facebook' : 'instagram'
   );
-  const [isPlayingReel, setIsPlayingReel] = useState(true);
+  const [isPlayingReel, setIsPlayingReel] = useState(false);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editableCaption, setEditableCaption] = useState(job.caption);
   const [isPublishedSuccess, setIsPublishedSuccess] = useState(false);
@@ -57,6 +56,24 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const isReel = job.format === 'reel' || job.format === 'both';
   const currentLang = job.reelLanguage || 'english';
   const isUrdu = currentLang === 'urdu';
+
+  const toggleReelPlayback = () => {
+    if (!isPlayingReel) {
+      setIsPlayingReel(true);
+      // Play the spoken voiceover audio in the selected language
+      const scriptToSpeak = job.voiceoverScript || (
+        isUrdu
+          ? 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے حقوق سے باخبر رہیں۔'
+          : 'Greetings, I am Rana Shujaa Farooq, Advocate High Court. Know your legal rights under statutory law.'
+      );
+      voiceService.speak(scriptToSpeak, () => {
+        setIsPlayingReel(false);
+      });
+    } else {
+      setIsPlayingReel(false);
+      voiceService.speak(''); // Stop speech
+    }
+  };
 
   const triggerPublish = () => {
     setIsPublishing(true);
@@ -72,7 +89,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         colors: ['#C8A24A', '#DFBE6E', '#3FB68B', '#FFFFFF'],
       });
 
-      // Avatar voice confirmation
+      // Spoken voice confirmation
       voiceService.speak(
         isUrdu ? 'حضور، آپ کی پوسٹ لائیو نشر ہو چکی ہے۔' : 'Done, sir. Your post is live.'
       );
@@ -106,25 +123,25 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            {/* Reel Voiceover Language Switcher */}
+            {/* Reel Voiceover Language Switcher (English labels only) */}
             {isReel && onLanguageSwitch && (
               <div className="flex items-center bg-[#0A1020] p-1 rounded-xl border border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => onLanguageSwitch('urdu')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
                     isUrdu
                       ? 'bg-[#16223A] text-[#DFBE6E] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
                       : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
                   }`}
                 >
                   <Volume2 className="w-3 h-3 text-[#C8A24A]" />
-                  <span>اردو وائس اوور</span>
+                  <span>Urdu Voiceover</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onLanguageSwitch('english')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-all ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
                     !isUrdu
                       ? 'bg-[#16223A] text-[#4DE3FF] border border-[#4DE3FF]/40 shadow-[0_0_8px_rgba(77,227,255,0.15)]'
                       : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
@@ -202,32 +219,34 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
                   {/* Post Visual Content */}
                   {isReel ? (
-                    // 9:16 Simulated Reel Player
+                    // 9:16 Simulated Reel Player (Strictly English on-screen text)
                     <div className="relative aspect-[4/5] bg-gradient-to-b from-[#111A2E] via-[#0A1020] to-[#050811] flex flex-col justify-between p-4 overflow-hidden border-y border-white/[0.04]">
                       {/* Reel Video Simulation Background Artwork */}
                       <div className="absolute inset-0 opacity-25">
                         <div className="w-full h-full bg-[radial-gradient(circle_at_50%_40%,#C8A24A_0%,transparent_60%)]" />
                       </div>
 
-                      {/* Top Reel Badge */}
+                      {/* Top Reel Badge (English Only in both modes) */}
                       <div className="relative flex items-center justify-between z-10">
                         <span className="px-2 py-0.5 rounded bg-black/60 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
-                          {isUrdu ? 'ریل · 0:58 (اردو)' : 'REEL · 0:58 (EN)'}
+                          {isUrdu ? 'REEL · 0:58 (UR VOICEOVER)' : 'REEL · 0:58 (EN VOICEOVER)'}
                         </span>
                         <button
-                          onClick={() => setIsPlayingReel(!isPlayingReel)}
-                          className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3]"
+                          type="button"
+                          onClick={toggleReelPlayback}
+                          aria-label={isPlayingReel ? 'Pause Audio Preview' : 'Play Audio Preview'}
+                          className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3] hover:text-[#C8A24A] transition-colors"
                         >
-                          {isPlayingReel ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                          {isPlayingReel ? <Pause className="w-3 h-3 text-[#3FB68B]" /> : <Play className="w-3 h-3" />}
                         </button>
                       </div>
 
-                      {/* Kinetic Center Title & Citation */}
+                      {/* Kinetic Center Title & Citation (Strictly English in both modes) */}
                       <div className="relative z-10 my-auto text-center px-1">
                         <span className="text-[10px] uppercase tracking-widest text-[#C8A24A] font-semibold block mb-1">
                           {job.previewGraphic.subtitle || 'Statutory Analysis'}
                         </span>
-                        <h4 className={`font-serif text-base sm:text-lg font-bold text-[#F3EEE3] leading-snug drop-shadow-md ${isUrdu ? 'font-serif' : ''}`}>
+                        <h4 className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] leading-snug drop-shadow-md">
                           {job.previewGraphic.title}
                         </h4>
                         <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/85 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E] max-w-[90%] truncate">
@@ -235,17 +254,19 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Reel Bottom Details */}
+                      {/* Reel Bottom Details (English Only in both modes) */}
                       <div className="relative z-10 text-[9px] text-[#9AA4B8] flex items-center justify-between">
-                        <span className="flex items-center space-x-1 truncate max-w-[70%]">
+                        <span className="flex items-center space-x-1 truncate max-w-[75%]">
                           <Volume2 className="w-3 h-3 text-[#C8A24A] shrink-0" />
-                          <span className="truncate">{job.voiceoverAudioLabel || 'Original audio · Rana Shujaa Farooq Adv High Court'}</span>
+                          <span className="truncate">
+                            {job.voiceoverAudioLabel || (isUrdu ? 'Urdu Voiceover · Rana Shujaa Farooq Adv High Court' : 'English Voiceover · Rana Shujaa Farooq Adv High Court')}
+                          </span>
                         </span>
                         <span className="text-[#3FB68B] shrink-0">1080p 60fps</span>
                       </div>
                     </div>
                   ) : (
-                    // Editorial Square Post Graphic
+                    // Editorial Square Post Graphic (Strictly English)
                     <div className="aspect-[1/1] bg-[#111A2E] p-4 flex flex-col justify-between relative border-y border-white/[0.04] overflow-hidden">
                       <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A24A]/10 rounded-full blur-xl pointer-events-none" />
                       
@@ -290,7 +311,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     <Bookmark className="w-4 h-4 text-[#9AA4B8]" />
                   </div>
 
-                  {/* Likes & Short Caption */}
+                  {/* Likes & Short Caption (English only) */}
                   <div className="px-3 py-2 text-[10px] space-y-1">
                     <p className="font-semibold text-[#F3EEE3]">3,820 likes</p>
                     <p className="text-[#9AA4B8] line-clamp-2">
@@ -301,7 +322,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 </div>
               )}
 
-              {/* Facebook Styling */}
+              {/* Facebook Styling (Strictly English) */}
               {activePlatformTab === 'facebook' && (
                 <div className="bg-[#0A1020] rounded-[24px] overflow-hidden border border-white/[0.06] text-[#F3EEE3]">
                   {/* Facebook Page Header */}
@@ -388,7 +409,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
           {/* Right Column: Caption, Legal Citation, & Action Controls (7 cols) */}
           <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
-            {/* Compliance Badge & Selected Language Indicator */}
+            {/* Compliance Badge & Selected Language Indicator (English text only) */}
             <div className="bg-[#16223A]/60 border border-[#3FB68B]/30 rounded-xl p-3 flex items-center justify-between">
               <div className="flex items-center space-x-2.5 min-w-0">
                 <div className="w-7 h-7 rounded-full bg-[#3FB68B]/15 border border-[#3FB68B]/40 flex items-center justify-center shrink-0">
@@ -404,12 +425,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 </div>
               </div>
               <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#C8A24A]/20 text-[#DFBE6E] border border-[#C8A24A]/30 shrink-0">
-                {isUrdu ? 'اردو وائس اوور (Asian Reach)' : 'English Voiceover (Global Reach)'}
+                {isUrdu ? 'Urdu Voiceover (Asian Reach)' : 'English Voiceover (Global Reach)'}
               </span>
             </div>
 
-            {/* Caption Card with Edit capability */}
-            <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-4 relative">
+            {/* Caption Card with Edit capability (Strictly English LTR font-sans) */}
+            <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-4 relative text-left" dir="ltr">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.06]">
                 <span className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8]">
                   Post Caption & Pakistani Law Advisory
@@ -428,9 +449,10 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 <div className="space-y-3">
                   <textarea
                     rows={8}
+                    dir="ltr"
                     value={editableCaption}
                     onChange={(e) => setEditableCaption(e.target.value)}
-                    className="w-full bg-[#111A2E] border border-white/10 rounded-lg p-3 text-xs sm:text-sm text-[#F3EEE3] focus:border-[#C8A24A] focus:outline-none resize-none font-sans"
+                    className="w-full bg-[#111A2E] border border-white/10 rounded-lg p-3 text-xs sm:text-sm text-[#F3EEE3] focus:border-[#C8A24A] focus:outline-none resize-none font-sans text-left"
                   />
                   <div className="flex justify-end space-x-2">
                     <button
@@ -450,7 +472,10 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="text-xs sm:text-sm text-[#F3EEE3] leading-relaxed max-h-52 overflow-y-auto whitespace-pre-wrap pr-2 font-sans select-text">
+                <div
+                  dir="ltr"
+                  className="text-xs sm:text-sm text-[#F3EEE3] leading-relaxed max-h-52 overflow-y-auto whitespace-pre-wrap pr-2 font-sans select-text text-left"
+                >
                   {editableCaption}
                 </div>
               )}

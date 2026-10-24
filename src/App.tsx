@@ -242,15 +242,16 @@ export function App() {
   const handleLanguageSelected = (chosenLanguage: 'urdu' | 'english') => {
     if (!activeJob) return;
 
-    // Synthesize full reel with voiceover, on-screen typography, Pakistani laws, and 5 smart hashtags
+    // Synthesize full reel with voiceover, on-screen typography, Pakistani laws, and smart hashtags
     const finalized = finalizeReelForLanguage(activeJob, chosenLanguage);
     setActiveJob(finalized);
     setShowLanguageSelect(false);
     setShowPreview(true);
     setOrbState('speaking');
 
+    // Spoken audio confirmation uses Urdu voice when Urdu Voiceover is selected, English when English is selected
     const speakMsg = chosenLanguage === 'urdu'
-      ? 'حضور، آپ کی ریل اور تمام متعلقہ قانونی حوالے تیار ہیں۔'
+      ? (finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے قانونی حقوق سے باخبر رہیں۔')
       : 'Sir, your reel, statutory references, and hashtags are ready for review.';
 
     voiceService.speak(speakMsg, () => {
@@ -263,6 +264,11 @@ export function App() {
     if (!activeJob) return;
     const finalized = finalizeReelForLanguage(activeJob, newLanguage);
     setActiveJob(finalized);
+    if (newLanguage === 'urdu') {
+      voiceService.speak(finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔');
+    } else {
+      voiceService.speak('Switched to English Voiceover narration.');
+    }
   };
 
   // Advocate publishes now

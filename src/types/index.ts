@@ -49,6 +49,7 @@ export interface SocialJob {
   hashtags: string[];
   statuteReference: string;
   reelLanguage?: 'urdu' | 'english';
+  voiceoverScript?: string; // Internal spoken narration in Urdu or English for TTS only - NEVER shown in post UI
   scriptText?: string;
   voiceoverAudioLabel?: string;
   pakistanLawReference?: string | null;
