@@ -32,10 +32,16 @@ class VoiceManager {
     }
   }
 
+  public stopSpeaking() {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
   public setSoundMuted(muted: boolean) {
     this.soundMuted = muted;
-    if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (muted) {
+      this.stopSpeaking();
     }
   }
 

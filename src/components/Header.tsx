@@ -1,14 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { History, Volume2, VolumeX, Scale } from 'lucide-react';
+import { History, Volume2, VolumeX, Scale, Settings } from 'lucide-react';
 import { voiceService } from '../services/voiceStub';
 
 interface HeaderProps {
   onOpenHistory: () => void;
+  onOpenSettings: () => void;
   historyCount: number;
+  isMuted: boolean;
+  onToggleMute: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onOpenHistory, historyCount }) => {
-  const [isMuted, setIsMuted] = useState(false);
+export const Header: React.FC<HeaderProps> = ({
+  onOpenHistory,
+  onOpenSettings,
+  historyCount,
+  isMuted,
+  onToggleMute,
+}) => {
   const [lahoreTime, setLahoreTime] = useState('');
   const [lahoreDate, setLahoreDate] = useState('');
 
@@ -38,12 +46,6 @@ export const Header: React.FC<HeaderProps> = ({ onOpenHistory, historyCount }) =
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
-
-  const toggleSound = () => {
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
-    voiceService.setSoundMuted(nextMuted);
-  };
 
   return (
     <header className="w-full border-b border-white/[0.08] bg-[#0A1020]/80 backdrop-blur-md sticky top-0 z-30 transition-colors">
@@ -82,9 +84,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenHistory, historyCount }) =
 
           {/* Voice Mute Toggle */}
           <button
-            onClick={toggleSound}
-            aria-label={isMuted ? 'Unmute Assistant Voice' : 'Mute Assistant Voice'}
-            title={isMuted ? 'Voice Muted (Click to enable)' : 'Voice Enabled (Click to mute)'}
+            type="button"
+            onClick={onToggleMute}
+            aria-label={isMuted ? 'Unmute AI Voice' : 'Mute AI Voice'}
+            title={isMuted ? 'AI Voice Muted (Click to unmute)' : 'AI Voice On (Click to mute & stop speaking)'}
             className={`p-2.5 rounded-lg border transition-all text-xs flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 ${
               isMuted
                 ? 'bg-[#111A2E] border-white/10 text-[#9AA4B8] hover:text-[#F3EEE3]'
@@ -95,6 +98,18 @@ export const Header: React.FC<HeaderProps> = ({ onOpenHistory, historyCount }) =
             <span className="hidden md:inline text-xs font-medium">
               {isMuted ? 'Muted' : 'Audio On'}
             </span>
+          </button>
+
+          {/* Settings Trigger */}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open Chambers Video Settings"
+            title="Video Outro Card Settings"
+            className="p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-[#16223A] hover:border-[#C8A24A]/40 transition-all text-[#F3EEE3] flex items-center space-x-2 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 group"
+          >
+            <Settings className="w-4 h-4 text-[#9AA4B8] group-hover:text-[#C8A24A] transition-colors" />
+            <span className="hidden sm:inline text-xs font-medium text-[#F3EEE3]">Settings</span>
           </button>
 
           {/* History Drawer Trigger */}

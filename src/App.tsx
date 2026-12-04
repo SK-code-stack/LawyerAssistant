@@ -9,7 +9,7 @@ import {
   SocialJob,
   HistoryRecord,
 } from './types';
-import { INITIAL_HISTORY, parseSpokenCommand, generateMockJob } from './services/mockData';
+import { parseSpokenCommand, generateMockJob } from './services/mockData';
 import { api, ActiveJobError, QuotaExceededError } from './services/api';
 import {
   startListening,
@@ -24,6 +24,8 @@ import { WorkFloor } from './components/WorkFloor';
 import { PreviewModal } from './components/PreviewModal';
 import { CommandBar } from './components/CommandBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { SettingsModal } from './components/SettingsModal';
+import { QuotaScheduleModal } from './components/QuotaScheduleModal';
 import { ErrorBanner } from './components/ErrorBanner';
 
 export function App() {
@@ -33,6 +35,7 @@ export function App() {
   const [transcript, setTranscript] = useState<string>('');
   const [isSilentWarning, setIsSilentWarning] = useState<boolean>(false);
   const [languageMode, setLanguageMode] = useState<LanguageMode>('auto');
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // Active Job flow states
   const [activeJob, setActiveJob] = useState<SocialJob | null>(null);
@@ -40,9 +43,24 @@ export function App() {
   const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);
   const [showPreview, setShowPreview] = useState<boolean>(false);
 
-  // History & Drawer
-  const [historyList, setHistoryList] = useState<HistoryRecord[]>(INITIAL_HISTORY);
+  // History & Settings Modals
+  const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+
+  // Quota Limit -> Schedule Pending Modal
+  const [quotaModalState, setQuotaModalState] = useState<{
+    isOpen: boolean;
+    message: string;
+    command: string;
+    platform?: PlatformChoice;
+    format?: FormatChoice;
+    duration?: number;
+  }>({
+    isOpen: false,
+    message: '',
+    command: '',
+  });
 
   // Error banners
   const [errorState, setErrorState] = useState<{
@@ -193,10 +211,11 @@ export function App() {
       }
 
       if (err instanceof QuotaExceededError) {
-        // Daily Quota (1 video & 1 post per day) reached
-        setErrorState({
-          type: 'general',
+        // Daily Quota reached -> show alert and offer to save & schedule for a future date
+        setQuotaModalState({
+          isOpen: true,
           message: err.message,
+          command: commandText,
         });
         setOrbState('idle');
         return;
@@ -204,7 +223,7 @@ export function App() {
 
       setErrorState({
         type: 'general',
-        message: 'Could not process command. Please try again.',
+        message: err?.message || 'Could not process command. Please try again.',
       });
       setOrbState('idle');
     }
@@ -238,9 +257,20 @@ export function App() {
       setActiveJob(updatedJob);
     } catch (err: any) {
       if (err instanceof QuotaExceededError) {
+        setQuotaModalState({
+          isOpen: true,
+          message: err.message,
+          command: activeJob.transcript || data.topic,
+          platform: data.platform,
+          format: data.format,
+          duration: data.duration,
+        });
+        setShowWorkFloor(false);
+        setOrbState('idle');
+      } else {
         setErrorState({
           type: 'general',
-          message: err.message,
+          message: err?.message || 'Could not start generation. Please try again.',
         });
         setShowWorkFloor(false);
         setOrbState('idle');
@@ -249,21 +279,41 @@ export function App() {
   };
 
   // Tiny office completes work
-  const handleWorkFloorComplete = () => {
+  const handleWorkFloorComplete = useCallback((completedJob?: SocialJob) => {
+    if (completedJob) {
+      setActiveJob(completedJob);
+    }
     setShowWorkFloor(false);
     setShowPreview(true);
     setOrbState('speaking');
     voiceService.speak('The drafts and Bar Council compliance verifications are ready for your inspection, sir.', () => {
       setOrbState('done');
     });
-  };
+  }, []);
+
+  const handleWorkFloorFail = useCallback((errorMessage: string) => {
+    setShowWorkFloor(false);
+    setOrbState('idle');
+    setErrorState({
+      type: 'general',
+      message: errorMessage,
+    });
+  }, []);
 
   // Advocate publishes now
-  const handlePublishNow = async () => {
-    if (!activeJob) return;
-    setOrbState('done');
+  const handlePublishNow = async (): Promise<boolean> => {
+    if (!activeJob) return false;
 
     const result = await api.publishJob(activeJob.id, activeJob.caption);
+    if (!result.success) {
+      setErrorState({
+        type: 'general',
+        message: result.error || 'Publishing to Meta failed. Please check your Meta credentials in Settings.',
+      });
+      return false;
+    }
+
+    setOrbState('done');
 
     // Append or refresh history records
     const newRecord: HistoryRecord = {
@@ -274,23 +324,27 @@ export function App() {
       format: activeJob.format,
       timestamp: 'Just now',
       status: activeJob.schedule === 'now' ? 'Published' : 'Scheduled',
-      engagement: activeJob.schedule === 'now' ? 'Live · 120 likes · 45 shares' : `Scheduled for ${activeJob.schedule}`,
+      engagement: activeJob.schedule === 'now' ? 'Live · 0 likes · 0 shares' : `Scheduled for ${activeJob.schedule}`,
       captionExcerpt: activeJob.caption.slice(0, 85) + '...',
-      likes: 120,
-      shares: 45,
-      comments: 18,
-      views: '1.4K',
-      reach: '1.2K',
+      likes: 0,
+      shares: 0,
+      comments: 0,
+      views: '0',
+      reach: '0',
       postUrl: result.url || (activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv'),
+      mediaUrl: activeJob.mediaUrl,
+      mediaType: activeJob.mediaType,
     };
 
     setHistoryList((prev) => [newRecord, ...prev]);
 
     // Refresh from database
     api.fetchHistory().then(setHistoryList).catch(console.warn);
+    return true;
   };
 
   const handleDismissToCommandDesk = () => {
+    voiceService.stopSpeaking();
     setShowPreview(false);
     setShowWorkFloor(false);
     setShowConfirmation(false);
@@ -298,6 +352,17 @@ export function App() {
     setTranscript('');
     setOrbState('idle');
   };
+
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      voiceService.setSoundMuted(next);
+      if (next && orbState === 'speaking') {
+        setOrbState(showPreview ? 'done' : 'idle');
+      }
+      return next;
+    });
+  }, [orbState, showPreview]);
 
   const handleSelectHistoryRecord = (record: HistoryRecord) => {
     const job = generateMockJob(
@@ -333,8 +398,18 @@ export function App() {
     >
       {/* 1. Dignified Law-Firm Header */}
       <Header
-        onOpenHistory={() => setIsHistoryOpen(true)}
+        onOpenHistory={() => {
+          setIsHistoryOpen(true);
+          api.fetchHistory(true).then((records) => {
+            if (records) {
+              setHistoryList(records);
+            }
+          }).catch(console.warn);
+        }}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         historyCount={historyList.length}
+        isMuted={isMuted}
+        onToggleMute={handleToggleMute}
       />
 
       {/* Main Single Centered Column */}
@@ -379,6 +454,8 @@ export function App() {
             compact={showConfirmation || showWorkFloor || showPreview}
             languageMode={languageMode}
             onLanguageChange={handleLanguageChange}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
             onTap={() => {
               if (orbState === 'idle') {
                 handleStartListening();
@@ -407,11 +484,15 @@ export function App() {
                 initialFormat={activeJob.format}
                 initialDuration={activeJob.duration || activeJob.videoDuration || 10}
                 initialSchedule={activeJob.schedule}
+                isMuted={isMuted}
+                onToggleMute={handleToggleMute}
                 onApprove={handleApproveConfirmation}
                 onChange={() => {
+                  voiceService.stopSpeaking();
                   setShowConfirmation(false);
                   setOrbState('idle');
                 }}
+                onClose={handleDismissToCommandDesk}
               />
             </motion.section>
           )}
@@ -426,6 +507,7 @@ export function App() {
               <WorkFloor
                 job={activeJob}
                 onComplete={handleWorkFloorComplete}
+                onFail={handleWorkFloorFail}
               />
             </motion.section>
           )}
@@ -481,6 +563,31 @@ export function App() {
         records={historyList}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
+      />
+
+      {/* 9. Chambers Video Outro Settings Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
+
+      {/* 10. Daily Quota Reached -> Save & Schedule Pending Modal */}
+      <QuotaScheduleModal
+        isOpen={quotaModalState.isOpen}
+        alertMessage={quotaModalState.message}
+        initialCommand={quotaModalState.command}
+        initialPlatform={quotaModalState.platform}
+        initialFormat={quotaModalState.format}
+        initialDuration={quotaModalState.duration}
+        onClose={() => setQuotaModalState((prev) => ({ ...prev, isOpen: false }))}
+        onScheduled={(scheduledLabel) => {
+          setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+          setErrorState({
+            type: 'general',
+            message: `Prompt saved & scheduled for ${scheduledLabel} (Status: Pending in History).`,
+          });
+          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        }}
       />
     </div>
   );

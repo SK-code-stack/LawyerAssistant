@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { OrbState, LanguageMode } from '../types';
-import { X, Sparkles } from 'lucide-react';
+import { X, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { GlobeCanvas } from './avatar/GlobeCanvas';
 import { HudRings } from './avatar/HudRings';
 import { getOrbPalette } from './avatar/useOrbPalette';
@@ -17,6 +17,8 @@ export interface AvatarOrbProps {
   compact?: boolean;
   languageMode?: LanguageMode;
   onLanguageChange?: (mode: LanguageMode) => void;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
 }
 
 export const AvatarOrb: React.FC<AvatarOrbProps> = ({
@@ -29,6 +31,8 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
   compact = false,
   languageMode = 'auto',
   onLanguageChange,
+  isMuted = false,
+  onToggleMute,
 }) => {
   const isReducedMotion = useReducedMotion() ?? false;
   const [rippleKey, setRippleKey] = useState<number>(0);
@@ -192,6 +196,22 @@ export const AvatarOrb: React.FC<AvatarOrbProps> = ({
             >
               {getCaption()}
             </span>
+
+            {onToggleMute && state === 'speaking' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleMute();
+                }}
+                aria-label={isMuted ? 'Unmute AI Voice' : 'Mute AI Voice'}
+                title="Stop AI speaking"
+                className="ml-1 px-2 py-0.5 rounded-full bg-[#16223A] border border-[#C8A24A]/40 text-[#C8A24A] hover:bg-[#C8A24A]/20 text-[10px] font-semibold flex items-center space-x-1 transition-colors"
+              >
+                {isMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                <span>{isMuted ? 'Muted' : 'Mute'}</span>
+              </button>
+            )}
           </div>
         </div>
       )}

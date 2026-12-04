@@ -76,14 +76,22 @@ export interface HistoryRecord {
   platform: PlatformChoice;
   format: FormatChoice;
   timestamp: string;
-  status: 'Published' | 'Scheduled' | 'Draft';
+  status: 'Published' | 'Scheduled' | 'Pending' | 'Draft';
   engagement: string;
+  caption?: string;
   captionExcerpt: string;
+  scheduledFor?: string | null;
   likes?: number;
   shares?: number;
   comments?: number;
   views?: string;
   reach?: string;
   postUrl?: string;
+  facebookUrl?: string | null;
+  instagramUrl?: string | null;
+  mediaUrl?: string | null;
+  mediaType?: 'image' | 'video' | 'none';
+  mediaExpired?: boolean;
+  mediaExpiresAt?: string | null;
 }
 

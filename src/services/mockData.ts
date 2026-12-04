@@ -1,74 +1,6 @@
 import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
 
-export const INITIAL_HISTORY: HistoryRecord[] = [
-  {
-    id: 'HIST-104',
-    title: 'Talaq-e-Tafweez: Clause 18 of Nikahnama Explained',
-    transcript: 'Talaq-e-Tafweez par aik awareness post tayyar karo Facebook aur Insta pe',
-    platform: 'both',
-    format: 'post',
-    timestamp: 'Yesterday at 5:30 PM',
-    status: 'Published',
-    engagement: '14.2K reach · 1,420 likes · 840 shares',
-    captionExcerpt: 'Clause 18 grants the wife the unconditional right to dissolve marriage without surrendering dower...',
-    likes: 1420,
-    shares: 840,
-    comments: 128,
-    views: '18.4K',
-    reach: '14.2K',
-    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
-  },
-  {
-    id: 'HIST-103',
-    title: 'Khula Execution Timelines & Family Courts Act 1964',
-    transcript: 'Khula decree ki timeline par reel banao',
-    platform: 'instagram',
-    format: 'reel',
-    timestamp: '3 days ago',
-    status: 'Published',
-    engagement: '38.5K views · 3,850 likes · 2,100 shares',
-    captionExcerpt: 'Under Section 10(4) of the Family Courts Act 1964, reconciliation failure leads to an immediate decree...',
-    likes: 3850,
-    shares: 2100,
-    comments: 342,
-    views: '42.1K',
-    reach: '38.5K',
-    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
-  },
-  {
-    id: 'HIST-102',
-    title: 'Interim Custody & Guardian Court Evidentiary Checklist',
-    transcript: 'Child custody petition interim maintenance post for Facebook',
-    platform: 'facebook',
-    format: 'post',
-    timestamp: '5 days ago',
-    status: 'Published',
-    engagement: '9.8K reach · 980 likes · 410 shares',
-    captionExcerpt: 'Welfare of the minor remains paramount. Guardian Court guidelines for interim visitation schedules...',
-    likes: 980,
-    shares: 410,
-    comments: 72,
-    views: '11.5K',
-    reach: '9.8K',
-    postUrl: 'https://facebook.com/ranashujaafarooqadv',
-  },
-  {
-    id: 'HIST-101',
-    title: 'Maintenance Arrears: Attachment of Property Decrees',
-    transcript: 'Maintenance orders execution schedule post',
-    platform: 'both',
-    format: 'post',
-    timestamp: 'Last week',
-    status: 'Scheduled',
-    engagement: 'Scheduled for Friday 6:00 PM · Meta Graph Queue',
-    captionExcerpt: 'Execution of maintenance decrees through arrest warrants and immovable property attachment...',
-    likes: 0,
-    shares: 0,
-    comments: 0,
-    views: 'Pending',
-    reach: 'Est. 15K',
-  },
-];
+export const INITIAL_HISTORY: HistoryRecord[] = [];
 
 export const AGENT_CHARACTERS: AgentCharacter[] = [
   {
@@ -348,21 +280,14 @@ export function generateMockJob(
     schedule,
     progress: 0,
     activeAgentIndex: 0,
-    caption: `⚖️ LEGAL AWARENESS: ${topic.toUpperCase()}
-
-A common misconception among families is that obtaining a decree requires years of protracted litigation. 
+    caption: `⚖️ Know Your Legal Rights Under Pakistani Law
 
 Under Section 10(4) of the Family Courts Act 1964, when pre-trial reconciliation fails between the parties, the learned Family Judge has a mandatory statutory obligation to pass a decree forthwith.
 
-Key points to remember:
-1. Reconciliation proceedings cannot be prolonged indefinitely.
-2. The decree is conclusive on the same day if reconciliation fails.
-3. Claims for dower, interim maintenance, and child visitation proceed independently without impeding the decree.
-
-Consult our chambers for certified statutory procedures.
+• Reconciliation proceedings cannot be prolonged indefinitely.
+• Ancillary claims for dower, interim maintenance, and child visitation proceed independently.
 
 Rana Shujaa Farooq Adv.
-Advocates and Legal Consultants
 High Court Bar Association, Lahore
 📍 Chambers: 4-Turner Road, Near High Court, Lahore`,
     hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujaaFarooqAdv'],

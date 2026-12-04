@@ -1,0 +1,461 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  X,
+  Upload,
+  Image as ImageIcon,
+  CheckCircle2,
+  RotateCcw,
+  Settings,
+  KeyRound,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { api } from '../services/api';
+
+interface SettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+type SettingsTab = 'outro' | 'meta';
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>('outro');
+
+  // Outro Card State
+  const [activeCardUrl, setActiveCardUrl] = useState<string>('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+
+  // Meta Credentials State
+  const [metaPageId, setMetaPageId] = useState<string>('');
+  const [metaIgId, setMetaIgId] = useState<string>('');
+  const [metaToken, setMetaToken] = useState<string>('');
+  const [maskedToken, setMaskedToken] = useState<string>('');
+  const [hasToken, setHasToken] = useState<boolean>(false);
+  const [showToken, setShowToken] = useState<boolean>(false);
+
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStatusMsg(null);
+    setSelectedFile(null);
+    setPreviewUrl('');
+    setMetaToken('');
+    setShowToken(false);
+    setIsLoading(true);
+
+    Promise.all([api.getOutroCard(), api.getMetaSettings()])
+      .then(([outroData, metaData]) => {
+        if (outroData?.active_outro_card_url) {
+          setActiveCardUrl(outroData.active_outro_card_url);
+        }
+        if (metaData) {
+          setMetaPageId(metaData.meta_page_id || '');
+          setMetaIgId(metaData.meta_instagram_account_id || '');
+          setHasToken(Boolean(metaData.has_access_token));
+          setMaskedToken(metaData.access_token_masked || '');
+        }
+      })
+      .finally(() => setIsLoading(false));
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 5 * 1024 * 1024) {
+      setStatusMsg({ type: 'error', text: 'Image must be under 5 MB.' });
+      return;
+    }
+
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setStatusMsg(null);
+  };
+
+  const handleSaveCard = async () => {
+    if (!selectedFile) return;
+    setIsSaving(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.uploadOutroCard(selectedFile);
+      setActiveCardUrl(res.active_outro_card_url);
+      setSelectedFile(null);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl('');
+      setStatusMsg({
+        type: 'success',
+        text: 'Outro card saved. It will be attached for 3 seconds at the end of all videos.',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to upload outro card.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleResetDefault = async () => {
+    setIsSaving(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.resetOutroCard();
+      setActiveCardUrl(res.active_outro_card_url);
+      setSelectedFile(null);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl('');
+      setStatusMsg({
+        type: 'success',
+        text: 'Reset to default Chambers outro card.',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to reset outro card.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.saveMetaSettings({
+        meta_page_id: metaPageId.trim(),
+        meta_instagram_account_id: metaIgId.trim(),
+        meta_page_access_token: metaToken.trim() || undefined,
+      });
+      setMetaPageId(res.meta_page_id);
+      setMetaIgId(res.meta_instagram_account_id);
+      setHasToken(res.has_access_token);
+      setMaskedToken(res.access_token_masked);
+      setMetaToken('');
+      setStatusMsg({
+        type: 'success',
+        text: 'Meta credentials updated. Publishing will use these settings immediately.',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to save Meta credentials.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const resolvedActiveUrl =
+    activeCardUrl && activeCardUrl.startsWith('/') && import.meta.env.VITE_BACKEND_URL
+      ? `${import.meta.env.VITE_BACKEND_URL}${activeCardUrl}`
+      : activeCardUrl;
+  const displayedImage = previewUrl || resolvedActiveUrl;
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-40"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pointer-events-none"
+          >
+            <div className="w-full max-w-lg bg-[#111A2E] border border-white/[0.1] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.75)] overflow-hidden pointer-events-auto relative">
+              <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#C8A24A] to-transparent opacity-70" />
+
+              {/* Header */}
+              <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between bg-[#0D1526]">
+                <div className="flex items-center space-x-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[#16223A] border border-[#C8A24A]/40 flex items-center justify-center">
+                    <Settings className="w-4 h-4 text-[#C8A24A]" />
+                  </div>
+                  <div>
+                    <h3 className="font-serif text-lg font-semibold text-[#F3EEE3]">
+                      Chambers Settings
+                    </h3>
+                    <p className="text-[11px] text-[#9AA4B8]">
+                      Manage 3s video outro card & Meta Graph API credentials
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close Settings"
+                  className="p-1.5 rounded-lg bg-[#0A1020] border border-white/10 text-[#9AA4B8] hover:text-[#F3EEE3] hover:border-white/25 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Tabs */}
+              <div className="px-5 pt-3 bg-[#0D1526] border-b border-white/[0.08] flex space-x-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('outro');
+                    setStatusMsg(null);
+                  }}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                    activeTab === 'outro'
+                      ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
+                      : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Video Outro Card (3s)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('meta');
+                    setStatusMsg(null);
+                  }}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                    activeTab === 'meta'
+                      ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
+                      : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Meta API (FB & IG)</span>
+                </button>
+              </div>
+
+              {/* Body */}
+              {activeTab === 'outro' ? (
+                <>
+                  <div className="p-5 space-y-4 max-h-[68vh] overflow-y-auto">
+                    <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
+                      <div className="font-semibold text-[#DFBE6E]">Recommended Card Size</div>
+                      <div>1080 × 1920 px · 9:16 Vertical · PNG or JPG (under 5 MB)</div>
+                    </div>
+
+                    <div className="flex flex-col items-center">
+                      <div className="w-40 aspect-[9/16] rounded-xl bg-[#0A1020] border border-white/[0.1] overflow-hidden flex items-center justify-center relative">
+                        {isLoading ? (
+                          <span className="text-xs text-[#9AA4B8]">Loading...</span>
+                        ) : displayedImage ? (
+                          <img
+                            src={displayedImage}
+                            alt="3-Second Video Outro Card"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="text-center p-3 text-[#9AA4B8]">
+                            <ImageIcon className="w-7 h-7 mx-auto mb-1.5 text-[#C8A24A]/60" />
+                            <span className="text-[11px] block">Default Chambers Card</span>
+                          </div>
+                        )}
+                        {previewUrl ? (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#C8A24A] text-[#0A1020] text-[10px] font-bold">
+                            New Preview
+                          </span>
+                        ) : resolvedActiveUrl ? (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#3FB68B] text-[#0A1020] text-[10px] font-bold">
+                            Active Card
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/jpg"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full py-3 px-4 rounded-xl border border-dashed border-[#C8A24A]/50 bg-[#0A1020] hover:bg-[#16223A] text-sm font-medium text-[#F3EEE3] flex items-center justify-center space-x-2 transition-colors"
+                    >
+                      <Upload className="w-4 h-4 text-[#C8A24A]" />
+                      <span>{selectedFile ? selectedFile.name : 'Choose Image Card from Gallery'}</span>
+                    </button>
+
+                    {statusMsg && (
+                      <div
+                        className={`p-3 rounded-xl text-xs flex items-start space-x-2 border ${
+                          statusMsg.type === 'success'
+                            ? 'bg-[#3FB68B]/10 border-[#3FB68B]/30 text-[#3FB68B]'
+                            : 'bg-red-500/10 border-red-500/30 text-red-400'
+                        }`}
+                      >
+                        {statusMsg.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+                        <span>{statusMsg.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#0D1526] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetDefault}
+                      disabled={isSaving}
+                      className="px-3 py-2 rounded-xl border border-white/10 text-xs text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 flex items-center space-x-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Default</span>
+                    </button>
+
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 rounded-xl border border-white/10 text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3]"
+                      >
+                        Close
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveCard}
+                        disabled={!selectedFile || isSaving}
+                        className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
+                      >
+                        {isSaving ? 'Uploading...' : 'Save & Use on All Videos'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <form onSubmit={handleSaveMeta}>
+                  <div className="p-5 space-y-4 max-h-[68vh] overflow-y-auto">
+                    <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8]">
+                      Update your Facebook Page & Instagram credentials here whenever your Meta access token expires.
+                    </div>
+
+                    <div>
+                      <label htmlFor="meta-page-id" className="block text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] mb-1.5">
+                        META_PAGE_ID (Facebook Page ID)
+                      </label>
+                      <input
+                        id="meta-page-id"
+                        type="text"
+                        value={metaPageId}
+                        onChange={(e) => setMetaPageId(e.target.value)}
+                        placeholder="e.g. 123456789012345"
+                        className="w-full bg-[#0A1020] border border-white/[0.1] focus:border-[#C8A24A] rounded-xl px-3.5 py-2.5 text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/40 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="meta-ig-id" className="block text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] mb-1.5">
+                        META_INSTAGRAM_ACCOUNT_ID
+                      </label>
+                      <input
+                        id="meta-ig-id"
+                        type="text"
+                        value={metaIgId}
+                        onChange={(e) => setMetaIgId(e.target.value)}
+                        placeholder="e.g. 17841400000000000"
+                        className="w-full bg-[#0A1020] border border-white/[0.1] focus:border-[#C8A24A] rounded-xl px-3.5 py-2.5 text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/40 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label htmlFor="meta-access-token" className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8]">
+                          META_PAGE_ACCESS_TOKEN
+                        </label>
+                        {hasToken && (
+                          <span className="text-[11px] text-[#3FB68B]">
+                            Active: {maskedToken}
+                          </span>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="meta-access-token"
+                          type={showToken ? 'text' : 'password'}
+                          value={metaToken}
+                          onChange={(e) => setMetaToken(e.target.value)}
+                          placeholder={
+                            hasToken
+                              ? 'Paste new token to replace current token'
+                              : 'Paste EAAG... Meta Page Access Token'
+                          }
+                          className="w-full bg-[#0A1020] border border-white/[0.1] focus:border-[#C8A24A] rounded-xl pl-3.5 pr-10 py-2.5 text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/40 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowToken(!showToken)}
+                          aria-label={showToken ? 'Hide token' : 'Show token'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9AA4B8] hover:text-[#F3EEE3] p-1"
+                        >
+                          {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {statusMsg && (
+                      <div
+                        className={`p-3 rounded-xl text-xs flex items-start space-x-2 border ${
+                          statusMsg.type === 'success'
+                            ? 'bg-[#3FB68B]/10 border-[#3FB68B]/30 text-[#3FB68B]'
+                            : 'bg-red-500/10 border-red-500/30 text-red-400'
+                        }`}
+                      >
+                        {statusMsg.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+                        <span>{statusMsg.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#0D1526] flex items-center justify-end space-x-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-4 py-2 rounded-xl border border-white/10 text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3]"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
+                    >
+                      {isSaving ? 'Saving...' : 'Save Meta Credentials'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
+  );
+};

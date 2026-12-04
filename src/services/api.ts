@@ -1,7 +1,19 @@
 import { SocialJob, HistoryRecord, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
-import { parseSpokenCommand, generateMockJob, INITIAL_HISTORY } from './mockData';
+import { parseSpokenCommand, generateMockJob } from './mockData';
 
 const BASE_URL = import.meta.env.VITE_BACKEND_URL || '';
+
+async function safeJson(resp: Response): Promise<any> {
+  const text = await resp.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const preview = text.trim().slice(0, 80);
+    throw new Error(
+      `Backend returned non-JSON response (HTTP ${resp.status}). Make sure Django server is running on port 8000 and migrated. (${preview})`
+    );
+  }
+}
 
 export interface QuotaInfo {
   videos_used_today: number;
@@ -55,22 +67,15 @@ export const api = {
         const job: SocialJob = await resp.json();
         return job;
       }
+
+      const errData = await safeJson(resp).catch(() => ({}));
+      throw new Error(errData?.error || errData?.message || `Failed to parse command (HTTP ${resp.status}).`);
     } catch (err: any) {
       if (err instanceof ActiveJobError || err instanceof QuotaExceededError) {
         throw err;
       }
-      console.warn('Backend unavailable, falling back to client-side stub:', err);
+      throw new Error(err?.message || 'Unable to reach backend server. Please make sure Django is running.');
     }
-
-    // Local graceful fallback
-    const parsed = parseSpokenCommand(commandText);
-    return generateMockJob(
-      commandText,
-      parsed.platform,
-      parsed.format,
-      parsed.topic,
-      'now'
-    );
   },
 
   /**
@@ -102,18 +107,13 @@ export const api = {
       if (resp.ok) {
         return await resp.json();
       }
+
+      const errData = await safeJson(resp).catch(() => ({}));
+      throw new Error(errData?.error || errData?.message || `Failed to approve job (HTTP ${resp.status}).`);
     } catch (err: any) {
       if (err instanceof QuotaExceededError) throw err;
-      console.warn('Backend approveJob error, continuing with local state:', err);
+      throw new Error(err?.message || 'Unable to reach backend server to start generation.');
     }
-
-    return generateMockJob(
-      options.topic,
-      options.platform,
-      options.format,
-      options.topic,
-      options.schedule
-    );
   },
 
   /**
@@ -137,49 +137,62 @@ export const api = {
   async publishJob(
     jobId: string,
     caption?: string
-  ): Promise<{ success: boolean; url: string; time: string }> {
+  ): Promise<{ success: boolean; url: string; time: string; error?: string }> {
     try {
       const resp = await fetch(`${BASE_URL}/api/jobs/${jobId}/publish/`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ caption }),
       });
 
-      if (resp.ok) {
-        const data = await resp.json();
+      const data = await safeJson(resp);
+      if (resp.ok && data.success) {
         return {
           success: true,
           url: data.url || 'https://instagram.com/rana_shujaa_farooq_adv',
           time: data.published_at || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
       }
-    } catch (err) {
-      console.warn('Backend publishJob fallback:', err);
-    }
 
-    return {
-      success: true,
-      url: 'https://instagram.com/rana_shujaa_farooq_adv',
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
+      const fbErr = data?.facebook?.error;
+      const igErr = data?.instagram?.error;
+      const errMsg = [fbErr ? `Facebook: ${fbErr}` : '', igErr ? `Instagram: ${igErr}` : '', data?.error || '']
+        .filter(Boolean)
+        .join(' · ') || `Publishing failed (HTTP ${resp.status})`;
+
+      return {
+        success: false,
+        url: '',
+        time: '',
+        error: errMsg,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        url: '',
+        time: '',
+        error: err?.message || 'Network error while publishing to Meta.',
+      };
+    }
   },
 
   /**
    * Fetches persistent social history records from Neon PostgreSQL.
    */
-  async fetchHistory(): Promise<HistoryRecord[]> {
+  async fetchHistory(forceSync = false): Promise<HistoryRecord[]> {
     try {
-      const resp = await fetch(`${BASE_URL}/api/history/`);
+      const qs = forceSync ? '?sync=1' : '';
+      const resp = await fetch(`${BASE_URL}/api/history/${qs}`);
       if (resp.ok) {
         const records = await resp.json();
-        if (Array.isArray(records) && records.length > 0) {
+        if (Array.isArray(records)) {
           return records;
         }
       }
     } catch (err) {
-      console.warn('Fetch history fallback to initial dataset:', err);
+      console.warn('Fetch history warning:', err);
     }
-    return INITIAL_HISTORY;
+    return [];
   },
 
   /**
@@ -195,6 +208,125 @@ export const api = {
       console.warn('Quota fetch notice:', err);
     }
     return null;
+  },
+
+  /**
+   * Fetches the currently active 3-second outro card URL.
+   */
+  async getOutroCard(): Promise<{ active_outro_card_url: string } | null> {
+    try {
+      const resp = await fetch(`${BASE_URL}/api/settings/outro-card/`);
+      if (resp.ok) {
+        return await resp.json();
+      }
+    } catch (err) {
+      console.warn('Fetch outro card notice:', err);
+    }
+    return null;
+  },
+
+  /**
+   * Uploads a custom outro card image from the user's gallery/device.
+   */
+  async uploadOutroCard(file: File): Promise<{ success: boolean; active_outro_card_url: string }> {
+    const formData = new FormData();
+    formData.append('image', file);
+
+    const resp = await fetch(`${BASE_URL}/api/settings/outro-card/`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: formData,
+    });
+
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to upload outro card image.');
+    }
+    return data;
+  },
+
+  /**
+   * Resets the outro card back to the default Chambers branding card.
+   */
+  async resetOutroCard(): Promise<{ success: boolean; active_outro_card_url: string }> {
+    const resp = await fetch(`${BASE_URL}/api/settings/outro-card/`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to reset outro card.');
+    }
+    return data;
+  },
+
+  /**
+   * Fetches current Meta Graph API credentials (token is masked).
+   */
+  async getMetaSettings(): Promise<{
+    meta_page_id: string;
+    meta_instagram_account_id: string;
+    has_access_token: boolean;
+    access_token_masked: string;
+  } | null> {
+    try {
+      const resp = await fetch(`${BASE_URL}/api/settings/meta/`);
+      if (resp.ok) {
+        return await resp.json();
+      }
+    } catch (err) {
+      console.warn('Fetch Meta settings notice:', err);
+    }
+    return null;
+  },
+
+  /**
+   * Saves updated Meta Page ID, Instagram Account ID, and Page Access Token.
+   */
+  async saveMetaSettings(payload: {
+    meta_page_id: string;
+    meta_instagram_account_id: string;
+    meta_page_access_token?: string;
+  }): Promise<{
+    success: boolean;
+    meta_page_id: string;
+    meta_instagram_account_id: string;
+    has_access_token: boolean;
+    access_token_masked: string;
+  }> {
+    const resp = await fetch(`${BASE_URL}/api/settings/meta/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to save Meta credentials.');
+    }
+    return data;
+  },
+
+  /**
+   * Saves a prompt & post data for a future date/time with status='pending' when daily limit is reached.
+   */
+  async schedulePendingJob(payload: {
+    command: string;
+    scheduled_for: string;
+    platform?: PlatformChoice;
+    format?: FormatChoice;
+    duration?: number;
+    topic?: string;
+  }): Promise<SocialJob> {
+    const resp = await fetch(`${BASE_URL}/api/jobs/schedule-pending/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to schedule pending post.');
+    }
+    return data;
   },
 };
 
