@@ -25,3 +25,16 @@ pnpm-debug.log*
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*.sqlite3
+.python-version
+.venv/
+venv/
+staticfiles/
+media/
+.pytest_cache/
+.coverage
+htmlcov/

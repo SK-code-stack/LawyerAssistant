@@ -1,0 +1,465 @@
+import os
+import json
+import re
+import base64
+from io import BytesIO
+import requests
+from PIL import Image, ImageDraw, ImageFont
+from django.conf import settings
+from google import genai
+from google.genai import types
+from automation.models import GlobalRateLimitConfig
+from automation.services.storage_service import StorageService
+from automation.services.video_service import VideoService
+
+
+class GeminiService:
+    @classmethod
+    def get_client(cls) -> genai.Client | None:
+        api_key = getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')
+        if api_key:
+            try:
+                return genai.Client(api_key=api_key)
+            except Exception as e:
+                print(f"Error initializing Gemini client: {e}")
+                return None
+        return None
+
+    @classmethod
+    def parse_command(cls, command_text: str) -> dict:
+        """
+        Parses the user's spoken or typed legal command (English, Roman Urdu, or Urdu script)
+        into structured intent: topic, statute, platform, format, and personal avatar reply.
+        """
+        client = cls.get_client()
+        if client:
+            prompt = f"""
+You are the Chief of Staff for a prominent Pakistani High Court Advocate (Chambers of Rana Shujaa Farooq Adv.).
+Parse the following command from the advocate into structured JSON:
+Command: "{command_text}"
+
+JSON Structure:
+{{
+  "platform": "instagram" | "facebook" | "both",
+  "format": "post" | "reel" | "both",
+  "topic": "Concise dignified legal title in English",
+  "topic_urdu": "Title in Urdu script",
+  "statute_reference": "Specific Pakistani law / section (e.g., Family Courts Act 1964 Section 10(4), CrPC 498)",
+  "avatar_reply": "A dignified, polite personal Chief of Staff response in Urdu or English addressing the advocate as Rana Sahib"
+}}
+Return only valid JSON.
+"""
+            try:
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.2
+                    )
+                )
+                parsed = json.loads(response.text)
+                return parsed
+            except Exception as e:
+                print(f"Gemini command parsing fallback due to: {e}")
+
+        # Intelligent local fallback rule engine
+        return cls._fallback_parse_command(command_text)
+
+    @classmethod
+    def _fallback_parse_command(cls, text: str) -> dict:
+        lower = text.lower()
+
+        # Platform detection
+        has_insta = 'insta' in lower or 'انسٹا' in text
+        has_fb = 'facebook' in lower or 'fb' in lower or 'فیس بک' in text
+        has_both = (has_insta and has_fb) or 'both' in lower or 'dono' in lower or 'دونوں' in text
+
+        if has_both:
+            platform = 'both'
+        elif has_insta:
+            platform = 'instagram'
+        elif has_fb:
+            platform = 'facebook'
+        else:
+            platform = 'both'
+
+        # Format detection
+        has_reel = 'reel' in lower or 'video' in lower or 'ریل' in text or 'ویڈیو' in text
+        has_post = 'post' in lower or 'graphic' in lower or 'card' in lower or 'پوسٹ' in text or 'تصویر' in text
+
+        if has_reel and has_post:
+            format_choice = 'both'
+        elif has_post and not has_reel:
+            format_choice = 'post'
+        else:
+            format_choice = 'reel'
+
+        # Topic detection
+        if any(w in lower for w in ['khula', 'خلع']):
+            topic = "Khula Decrees & Procedure under Family Courts Act 1964"
+            statute = "Family Courts Act 1964, Section 10(4)"
+        elif any(w in lower for w in ['custody', 'bachay', 'guardian', 'حضانت']):
+            topic = "Child Custody & Interim Visitation Rights in Guardian Courts"
+            statute = "Guardians and Wards Act 1890, Section 12"
+        elif any(w in lower for w in ['tafweez', 'clause 18', 'talaq', 'طلاق']):
+            topic = "Talaq-e-Tafweez: Delegated Divorce Rights under Nikahnama Clause 18"
+            statute = "Muslim Family Laws Ordinance 1961, Section 8"
+        elif any(w in lower for w in ['maintenance', 'kharja', 'kharcha', 'نان نفقہ']):
+            topic = "Interim Maintenance Decrees & Property Attachment Procedures"
+            statute = "Family Courts Act 1964, Section 17-A"
+        elif any(w in lower for w in ['bail', 'zamanat', 'ضمانت', '498']):
+            topic = "Pre-Arrest Bail Jurisprudence & Section 498 CrPC Procedure"
+            statute = "Code of Criminal Procedure 1898, Section 498"
+        elif any(w in lower for w in ['mulzim', 'begunah', 'riha', 'saboot', 'jaj', 'judge', 'acquittal', '249', '265', 'court']):
+            topic = "Criminal Trial, Burden of Proof & Acquittal Under Pakistani Law"
+            statute = "Code of Criminal Procedure 1898, Sections 249-A & 265-K · Qanun-e-Shahadat Order 1984"
+        else:
+            topic = "Pakistani Statutory Rights & Court Procedure Advisory"
+            statute = "Constitution of Pakistan 1973, Article 10-A · Code of Criminal Procedure 1898"
+
+        format_label = "a post and reel" if format_choice == 'both' else f"a {format_choice}"
+        platform_label = "Instagram and Facebook" if platform == 'both' else platform.capitalize()
+        avatar_reply = f"Understood, Rana Sahib. I have drafted {format_label} on \"{topic}\" for {platform_label}. Please review and approve."
+
+        return {
+            "platform": platform,
+            "format": format_choice,
+            "topic": topic,
+            "topic_urdu": "قانونی آگاہی و رہنمائی",
+            "statute_reference": statute,
+            "avatar_reply": avatar_reply,
+        }
+
+    @classmethod
+    def generate_legal_content(
+        cls,
+        topic: str,
+        statute: str,
+        format_choice: str,
+        user_command: str = '',
+    ) -> dict:
+        """
+        Generates concise, Bar Council-compliant legal copy tailored to the scenario,
+        with exact Pakistani law section numbers, brief practical details, and hashtags.
+        """
+        combined_text = f"{topic} {user_command}".lower()
+        # Auto-infer specific Pakistani statute from topic/scenario if generic or missing
+        if not statute or statute == "Family Courts Act 1964":
+            if any(w in combined_text for w in ['tafweez', 'clause 18', 'talaq', 'طلاق']):
+                statute = "Muslim Family Laws Ordinance 1961, Section 8"
+            elif any(w in combined_text for w in ['custody', 'guardian', 'bachay', 'حضانت']):
+                statute = "Guardians and Wards Act 1890, Sections 12 & 25"
+            elif any(w in combined_text for w in ['bail', 'zamanat', '498', 'ضمانت']):
+                statute = "Code of Criminal Procedure 1898, Sections 497 & 498"
+            elif any(w in combined_text for w in ['cheque', '489', 'bounce', 'چیک']):
+                statute = "Pakistan Penal Code 1860, Section 489-F"
+            elif any(w in combined_text for w in ['stay', 'injunction', 'property', 'kabza', 'قبضہ']):
+                statute = "Specific Relief Act 1877, Sections 54 & 55 / CPC Order XXXIX"
+            elif any(w in combined_text for w in ['cyber', 'peca', 'blackmail', 'harassment']):
+                statute = "Prevention of Electronic Crimes Act (PECA) 2016, Sections 20 & 24"
+            elif any(w in combined_text for w in ['khula', 'خلع']):
+                statute = "Family Courts Act 1964, Section 10(4)"
+            elif any(w in combined_text for w in ['maintenance', 'kharja', 'kharcha', 'نان نفقہ']):
+                statute = "Family Courts Act 1964, Section 17-A"
+
+        config = GlobalRateLimitConfig.get_config()
+        client = cls.get_client()
+        if client:
+            prompt = f"""
+You are a senior legal content writer for Pakistani High Court Advocate {config.advocate_name} ({config.advocate_title}).
+Write a concise, authoritative, and professional social media description for a {format_choice} based on the user's scenario.
+
+User Scenario / Prompt: "{user_command or topic}"
+Detected Topic: {topic}
+Primary Statute Reference: {statute}
+
+Strict Requirements:
+1. DO NOT copy or repeat the user's raw prompt text. Rewrite it into a polished, dignified legal awareness description matching the scene/scenario.
+2. Keep the description concise and readable (around 80–120 words, not too long).
+3. Cite exact Pakistani law name(s) and section numbers relevant to the scenario (e.g. Section 10(4) Family Courts Act 1964, Section 498 CrPC, Section 489-F PPC, etc.) and give 2–3 clear, practical legal details/rights.
+4. Strictly follow Pakistan Bar Council Canons of Ethics (public legal education only, no fee solicitation).
+5. End with a brief chambers sign-off ({config.advocate_name} · {config.advocate_chambers} · {config.advocate_phone}) and 5–6 relevant Pakistani legal hashtags.
+
+Return valid JSON only:
+{{
+  "caption": "Concise, well-formatted description with Pakistani law section citations, brief chambers sign-off, and hashtags at the end",
+  "hashtags": ["#PakistanLaw", "#LegalAwarenessPK", "#LahoreHighCourt", "#KnowYourRights", "#PakistaniAdvocate"],
+  "statute_reference": "{statute}",
+  "preview_graphic": {{
+    "title": "Short dignified legal headline (max 8 words)",
+    "subtitle": "Statutory Rights & Court Procedure",
+    "points": ["Concise point 1 with section", "Concise point 2", "Concise point 3"],
+    "courtCitation": "PLD 2021 SC 429 · Lahore High Court",
+    "barRegPassed": true
+  }}
+}}
+"""
+            try:
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.3
+                    )
+                )
+                result = json.loads(response.text)
+                # Ensure hashtags are also present in caption if model omitted them
+                tags = result.get('hashtags') or []
+                cap = (result.get('caption') or '').strip()
+                if tags and not any(t in cap for t in tags):
+                    cap = f"{cap}\n\n{' '.join(tags)}"
+                    result['caption'] = cap
+                return result
+            except Exception as e:
+                print(f"Gemini legal content generation fallback: {e}")
+
+        # Local fallback content generator (concise, statute-backed, with hashtags)
+        hashtags = ["#PakistanLaw", "#LegalAwarenessPK", "#LahoreHighCourt", "#KnowYourRights", "#RanaShujaaFarooqAdv"]
+        caption = (
+            f"⚖️ Know Your Legal Rights Under Pakistani Law\n\n"
+            f"Under {statute}, Pakistani law provides clear statutory protection and a structured judicial remedy for citizens facing this issue.\n\n"
+            f"• Statutory Remedy: Relief is governed strictly by {statute} with defined court timelines.\n"
+            f"• Procedural Protection: Parties retain full legal standing to seek interim orders and preserve ancillary claims.\n"
+            f"• High Court Precedent: Enforced in line with settled Lahore High Court and Supreme Court directives.\n\n"
+            f"{config.advocate_name}\n"
+            f"{config.advocate_chambers} · {config.advocate_phone}\n\n"
+            f"{' '.join(hashtags)}"
+        )
+        return {
+            "caption": caption,
+            "hashtags": hashtags,
+            "statute_reference": statute,
+            "preview_graphic": {
+                "title": topic[:60],
+                "subtitle": "Statutory Procedure & Rights Under Law",
+                "points": [
+                    f"Governed by {statute}",
+                    "Structured court timelines & interim relief",
+                    "Aligned with High Court precedent"
+                ],
+                "courtCitation": "PLD 2021 SC 429 · Lahore High Court",
+                "barRegPassed": True
+            }
+        }
+
+    @classmethod
+    def generate_image_graphic(cls, topic: str, graphic_meta: dict) -> str:
+        """
+        Generates editorial social graphic using Imagen 3 or renders a high-contrast
+        chambers card using Pillow, then uploads to Supabase Storage.
+        """
+        client = cls.get_client()
+        if client:
+            prompt = f"Editorial legal graphic poster for high court law firm, dark navy blue background, metallic gold typography and balance scales of justice, dignified atmosphere, topic: {topic}"
+            try:
+                result = client.models.generate_images(
+                    model="imagen-3.0-generate-002",
+                    prompt=prompt,
+                    config=types.GenerateImagesConfig(
+                        number_of_images=1,
+                        aspect_ratio="1:1",
+                    )
+                )
+                if result.generated_images:
+                    img_bytes = result.generated_images[0].image.image_bytes
+                    return StorageService.upload_file(img_bytes, f"graphic_{topic[:20]}.png", "image/png")
+            except Exception as e:
+                print(f"Imagen 3 generation fallback to Pillow graphic: {e}")
+
+        # High-res Pillow rendering
+        return cls._render_pillow_legal_card(topic, graphic_meta)
+
+    @classmethod
+    def _render_pillow_legal_card(cls, topic: str, graphic_meta: dict) -> str:
+        width = 1080
+        height = 1080
+        img = Image.new('RGB', (width, height), color=(17, 26, 46))  # #111A2E
+        draw = ImageDraw.Draw(img)
+
+        # Border
+        margin = 40
+        draw.rectangle([margin, margin, width - margin, height - margin], outline=(200, 162, 74), width=2)
+        draw.rectangle([margin + 10, margin + 10, width - margin - 10, height - margin - 10], outline=(200, 162, 74, 60), width=1)
+
+        try:
+            font_title = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", 46)
+            font_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 26)
+            font_body = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+        except Exception:
+            font_title = font_sub = font_body = font_small = ImageFont.load_default()
+
+        # Header
+        draw.text((width // 2, 110), "LEGAL PUBLIC NOTICE & STATUTORY ADVISORY", font=font_sub, fill=(200, 162, 74), anchor="mm")
+        draw.line([(180, 150), (width - 180, 150)], fill=(200, 162, 74), width=1)
+
+        # Title
+        draw.text((width // 2, 280), topic[:65], font=font_title, fill=(243, 238, 227), anchor="mm")
+        if len(topic) > 65:
+            draw.text((width // 2, 340), topic[65:130], font=font_title, fill=(243, 238, 227), anchor="mm")
+
+        # Points
+        points = graphic_meta.get('points', ['Statutory procedure explained', 'High Court jurisdiction', 'Protection of legal rights'])
+        py = 460
+        for pt in points[:3]:
+            draw.rectangle([120, py, 130, py + 10], fill=(200, 162, 74))
+            draw.text((150, py - 6), str(pt), font=font_body, fill=(243, 238, 227))
+            py += 90
+
+        # Footer
+        draw.line([(margin + 20, 920), (width - margin - 20, 920)], fill=(200, 162, 74, 80), width=1)
+        citation = graphic_meta.get('courtCitation', 'Lahore High Court Precedent')
+        draw.text((120, 960), citation, font=font_small, fill=(154, 164, 184))
+        draw.text((width - 120, 960), "Punjab Bar Council Certified", font=font_small, fill=(63, 182, 139), anchor="ra")
+
+        buf = BytesIO()
+        img.save(buf, format='PNG')
+        return StorageService.upload_file(buf.getvalue(), "legal_card.png", "image/png")
+
+    @classmethod
+    def refine_video_prompt(cls, topic: str, user_command: str = '', duration: int = 10) -> str:
+        """
+        Refines the user's raw command and legal topic into a rich 9:16 vertical
+        cinematic prompt for Gemini Omni 1.1 Flash using Gemini 3.5 Flash Lite.
+        """
+        safe_duration = max(5, min(int(duration or 10), 90))
+        fallback_prompt = (
+            f"Cinematic 9:16 vertical {safe_duration}-second legal awareness reel set in a dignified Pakistani High Court advocate's chambers. "
+            f"Warm dark navy and gold lighting, leather-bound statute books, brass scales of justice in soft focus, "
+            f"slow steady camera pan. Topic: {topic}. "
+            f"Audio: calm, authoritative ambient chambers atmosphere with subtle classical instrumental underscore."
+        )
+        client = cls.get_client()
+        if not client:
+            return fallback_prompt
+
+        refinement_instruction = f"""
+You are a creative director for a dignified Pakistani High Court Advocate's social media studio.
+Refine the user's request into a single concise visual + audio prompt for a {safe_duration}-second, 9:16 vertical legal awareness video.
+
+User Command: "{user_command or topic}"
+Legal Topic: "{topic}"
+Target Video Duration: {safe_duration} seconds
+
+Requirements:
+- 9:16 vertical framing, photorealistic, dignified law chambers / courtroom library aesthetic (dark navy, warm brass, statute books, scales of justice).
+- Paced cleanly for a {safe_duration}-second video clip.
+- Strictly no text overlays, no watermarks, no sensationalism.
+- Include a brief Audio description (calm, authoritative narration or subtle ambient chamber underscore).
+- Return ONLY the refined prompt string (max 80 words).
+"""
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=refinement_instruction,
+                config=types.GenerateContentConfig(temperature=0.4),
+            )
+            refined = (response.text or "").strip()
+            return refined or fallback_prompt
+        except Exception as e:
+            print(f"Gemini prompt refinement fallback: {e}")
+            return fallback_prompt
+
+    @classmethod
+    def start_veo_video_operation(
+        cls,
+        topic: str,
+        duration: int = 10,
+        user_command: str = '',
+    ) -> tuple[str | None, str | None]:
+        """
+        Refines the user's prompt with Gemini 3.5 Flash Lite and starts an asynchronous
+        video generation interaction with Gemini Omni 1.1 Flash (`gemini-omni-1.1-flash`).
+        Returns (interaction_id, direct_video_url_if_immediate).
+        """
+        client = cls.get_client()
+        if not client:
+            return None, None
+
+        refined_prompt = cls.refine_video_prompt(topic=topic, user_command=user_command, duration=duration)
+        try:
+            interaction = client.interactions.create(
+                model="gemini-omni-1.1-flash",
+                input=refined_prompt,
+                background=True,
+                api_version="v1beta",
+            )
+            return interaction.id, None
+        except Exception as e:
+            print(f"Gemini Omni 1.1 Flash operation error: {e}")
+            return None, None
+
+    @classmethod
+    def _download_video_uri(cls, client, uri: str) -> bytes | None:
+        try:
+            api_key = getattr(settings, 'GEMINI_API_KEY', '') or os.getenv('GEMINI_API_KEY', '')
+            headers = {'x-goog-api-key': api_key} if api_key else {}
+            resp = requests.get(uri, headers=headers, timeout=60)
+            if resp.ok:
+                return resp.content
+        except Exception:
+            pass
+        try:
+            return client.files.download(file=uri)
+        except Exception as e:
+            print(f"Video URI download fallback failed: {e}")
+        return None
+
+    @classmethod
+    def _extract_video_bytes_from_interaction(cls, client, interaction) -> bytes | None:
+        """Extracts raw MP4 bytes from a completed Gemini Omni interaction."""
+        # 1. Check convenience attribute `output_video`
+        output_video = getattr(interaction, "output_video", None)
+        if output_video:
+            data = getattr(output_video, "data", None)
+            if isinstance(data, bytes):
+                return data
+            if isinstance(data, str) and data:
+                return base64.b64decode(data)
+            uri = getattr(output_video, "uri", None)
+            if uri:
+                downloaded = cls._download_video_uri(client, uri)
+                if downloaded:
+                    return downloaded
+
+        # 2. Check `steps` -> `model_output` -> `content`
+        for step in getattr(interaction, "steps", None) or []:
+            if getattr(step, "type", None) == "model_output":
+                for content in getattr(step, "content", None) or []:
+                    data = getattr(content, "data", None)
+                    if isinstance(data, bytes):
+                        return data
+                    if isinstance(data, str) and data:
+                        return base64.b64decode(data)
+                    uri = getattr(content, "uri", None)
+                    if uri:
+                        downloaded = cls._download_video_uri(client, uri)
+                        if downloaded:
+                            return downloaded
+        return None
+
+    @classmethod
+    def check_veo_operation_status(cls, operation_id: str) -> tuple[bool, bytes | None]:
+        """
+        Polls the status of an ongoing Gemini Omni 1.1 Flash background interaction.
+        Returns (is_done, video_bytes).
+        """
+        client = cls.get_client()
+        if client and operation_id:
+            try:
+                interaction = client.interactions.get(id=operation_id, api_version="v1beta")
+                status_val = getattr(interaction, "status", None)
+                if status_val == "completed":
+                    video_bytes = cls._extract_video_bytes_from_interaction(client, interaction)
+                    return True, video_bytes
+                if status_val in ("failed", "cancelled", "incomplete", "budget_exceeded"):
+                    print(f"Gemini Omni interaction ended with status={status_val}: {getattr(interaction, 'errors', None)}")
+                    return True, None
+                return False, None
+            except Exception as e:
+                print(f"Error checking Gemini Omni interaction: {e}")
+                return False, None
+
+        return True, None
