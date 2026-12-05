@@ -1,4 +1,4 @@
-import { LanguageMode, PlatformChoice, SocialJob } from '../types';
+import { LanguageMode, PlatformChoice, SocialJob, VideoLanguage } from '../types';
 import { parseSpokenCommand, generateMockJob } from './mockData';
 
 export interface VoiceRecognitionCallbacks {
@@ -329,17 +329,18 @@ export function cancelListening(): void {
   voiceService.cancelListening();
 }
 
-export async function submitCommand(commandText: string): Promise<SocialJob> {
+export async function submitCommand(commandText: string, video_language: VideoLanguage = 'English'): Promise<SocialJob> {
   // Simulate rapid natural-language parsing by chief of staff
   await new Promise((res) => setTimeout(res, 850));
   
-  const parsed = parseSpokenCommand(commandText);
+  const parsed = parseSpokenCommand(commandText, video_language);
   return generateMockJob(
     commandText,
     parsed.platform,
     parsed.format,
     parsed.topic,
-    'now'
+    'now',
+    video_language
   );
 }
 
