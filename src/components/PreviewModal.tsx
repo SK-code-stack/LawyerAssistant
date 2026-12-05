@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { SocialJob } from '../types';
+import { SocialJob, PlatformChoice } from '../types';
 import { voiceService } from '../services/voiceStub';
 import confetti from 'canvas-confetti';
 import {
@@ -12,22 +12,25 @@ import {
   CheckCircle2,
   Play,
   Pause,
+  Clock,
+  Sparkles,
   Edit2,
   RefreshCw,
   Calendar,
-  Volume2,
-  Globe,
+  ExternalLink,
+  Scale,
   ThumbsUp,
+  X,
+  Volume2,
 } from 'lucide-react';
 
 interface PreviewModalProps {
   job: SocialJob;
-  onPublishNow: () => void;
+  onPublishNow: () => Promise<boolean> | boolean | void;
   onEditCaption: (newCaption: string) => void;
   onMakeDifferent: () => void;
   onSchedule: () => void;
   onDismiss: () => void;
-  onLanguageSwitch?: (language: 'urdu' | 'english') => void;
 }
 
 export const PreviewModal: React.FC<PreviewModalProps> = ({
@@ -37,47 +40,27 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   onMakeDifferent,
   onSchedule,
   onDismiss,
-  onLanguageSwitch,
 }) => {
   const [activePlatformTab, setActivePlatformTab] = useState<'instagram' | 'facebook'>(
     job.platform === 'facebook' ? 'facebook' : 'instagram'
   );
-  const [isPlayingReel, setIsPlayingReel] = useState(false);
+  const [isPlayingReel, setIsPlayingReel] = useState(true);
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editableCaption, setEditableCaption] = useState(job.caption);
   const [isPublishedSuccess, setIsPublishedSuccess] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
 
-  // Sync state if job.caption changes
-  React.useEffect(() => {
-    setEditableCaption(job.caption);
-  }, [job.caption]);
-
   const isReel = job.format === 'reel' || job.format === 'both';
-  const currentLang = job.reelLanguage || 'english';
-  const isUrdu = currentLang === 'urdu';
 
-  const toggleReelPlayback = () => {
-    if (!isPlayingReel) {
-      setIsPlayingReel(true);
-      // Play the spoken voiceover audio in the selected language
-      const scriptToSpeak = job.voiceoverScript || (
-        isUrdu
-          ? 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے حقوق سے باخبر رہیں۔'
-          : 'Greetings, I am Rana Shujaa Farooq, Advocate High Court. Know your legal rights under statutory law.'
-      );
-      voiceService.speak(scriptToSpeak, () => {
-        setIsPlayingReel(false);
-      });
-    } else {
-      setIsPlayingReel(false);
-      voiceService.speak(''); // Stop speech
-    }
-  };
-
-  const triggerPublish = () => {
+  const triggerPublish = async () => {
     setIsPublishing(true);
-    setTimeout(() => {
+    try {
+      const result = await onPublishNow();
+      if (result === false) {
+        setIsPublishing(false);
+        return;
+      }
+
       setIsPublishing(false);
       setIsPublishedSuccess(true);
 
@@ -89,12 +72,11 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
         colors: ['#C8A24A', '#DFBE6E', '#3FB68B', '#FFFFFF'],
       });
 
-      // Spoken voice confirmation
-      voiceService.speak(
-        isUrdu ? 'حضور، آپ کی پوسٹ لائیو نشر ہو چکی ہے۔' : 'Done, sir. Your post is live.'
-      );
-      onPublishNow();
-    }, 1000);
+      // Avatar voice confirmation
+      voiceService.speak('Done, sir. Your post is live.');
+    } catch {
+      setIsPublishing(false);
+    }
   };
 
   const handleSaveCaption = () => {
@@ -118,69 +100,37 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               </h3>
             </div>
             <p className="text-xs text-[#9AA4B8] mt-0.5">
-              Rana Shujaa Farooq Adv High Court · Advocates and Legal Consult
+              Approved by Bar Council Compliance Agent · Ready for Meta distribution
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            {/* Reel Voiceover Language Switcher (English labels only) */}
-            {isReel && onLanguageSwitch && (
-              <div className="flex items-center bg-[#0A1020] p-1 rounded-xl border border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => onLanguageSwitch('urdu')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
-                    isUrdu
-                      ? 'bg-[#16223A] text-[#DFBE6E] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
-                      : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
-                  }`}
-                >
-                  <Volume2 className="w-3 h-3 text-[#C8A24A]" />
-                  <span>Urdu Voiceover</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLanguageSwitch('english')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
-                    !isUrdu
-                      ? 'bg-[#16223A] text-[#4DE3FF] border border-[#4DE3FF]/40 shadow-[0_0_8px_rgba(77,227,255,0.15)]'
-                      : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
-                  }`}
-                >
-                  <Globe className="w-3 h-3 text-[#4DE3FF]" />
-                  <span>English Voiceover</span>
-                </button>
-              </div>
-            )}
-
-            {/* Platform Switcher Tabs if "both" */}
-            {job.platform === 'both' && (
-              <div className="flex items-center bg-[#0A1020] p-1 rounded-xl border border-white/[0.06]">
-                <button
-                  type="button"
-                  onClick={() => setActivePlatformTab('instagram')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    activePlatformTab === 'instagram'
-                      ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
-                      : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
-                  }`}
-                >
-                  Instagram
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActivePlatformTab('facebook')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                    activePlatformTab === 'facebook'
-                      ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
-                      : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
-                  }`}
-                >
-                  Facebook
-                </button>
-              </div>
-            )}
-          </div>
+          {/* Platform Switcher Tabs if "both" */}
+          {job.platform === 'both' && (
+            <div className="flex items-center bg-[#0A1020] p-1 rounded-xl border border-white/[0.06] self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setActivePlatformTab('instagram')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  activePlatformTab === 'instagram'
+                    ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
+                    : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                }`}
+              >
+                Instagram Feed
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePlatformTab('facebook')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  activePlatformTab === 'facebook'
+                    ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/40 shadow-[0_0_8px_rgba(200,162,74,0.15)]'
+                    : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                }`}
+              >
+                Facebook Page
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Main 2-Column Desktop Grid / Stacked Mobile */}
@@ -199,19 +149,15 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   {/* Instagram Top Bar */}
                   <div className="px-3 py-2 flex items-center justify-between border-b border-white/[0.06] text-xs">
                     <div className="flex items-center space-x-2">
-                      <div className="w-7 h-7 rounded-full overflow-hidden border border-[#C8A24A]/70 flex items-center justify-center bg-[#16223A] shrink-0">
-                        <img
-                          src="/assets/logo.jpg"
-                          alt="Rana Shujaa Farooq Adv High Court"
-                          className="w-full h-full object-cover"
-                        />
+                      <div className="w-7 h-7 rounded-full bg-[#16223A] border border-[#C8A24A]/60 flex items-center justify-center">
+                        <Scale className="w-3.5 h-3.5 text-[#C8A24A]" />
                       </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center space-x-1 font-semibold text-[11px] truncate">
-                          <span className="truncate">rana_shujaa_farooq_adv_hc</span>
-                          <span className="text-[#C8A24A] text-[10px] shrink-0">★</span>
+                      <div>
+                        <div className="flex items-center space-x-1 font-semibold text-[11px]">
+                          <span>rana_shujaa_farooq_adv</span>
+                          <span className="text-[#C8A24A] text-[10px]">★</span>
                         </div>
-                        <span className="text-[9px] text-[#9AA4B8] block truncate">Lahore High Court · Advocates and Legal Consult</span>
+                        <span className="text-[9px] text-[#9AA4B8] block">Lahore, Pakistan</span>
                       </div>
                     </div>
                     <span className="text-white/40 text-xs">•••</span>
@@ -219,85 +165,112 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
 
                   {/* Post Visual Content */}
                   {isReel ? (
-                    // 9:16 Simulated Reel Player (Strictly English on-screen text)
+                    // 9:16 Reel Player (Exact 10 Seconds: 7s Prompt + 3s Chambers Outro)
                     <div className="relative aspect-[4/5] bg-gradient-to-b from-[#111A2E] via-[#0A1020] to-[#050811] flex flex-col justify-between p-4 overflow-hidden border-y border-white/[0.04]">
-                      {/* Reel Video Simulation Background Artwork */}
-                      <div className="absolute inset-0 opacity-25">
-                        <div className="w-full h-full bg-[radial-gradient(circle_at_50%_40%,#C8A24A_0%,transparent_60%)]" />
-                      </div>
+                      {/* Reel Video Simulation Background Artwork or Real Media */}
+                      {job.mediaUrl && job.mediaUrl.endsWith('.mp4') ? (
+                        <video
+                          src={job.mediaUrl}
+                          autoPlay={isPlayingReel}
+                          loop
+                          muted
+                          playsInline
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ) : job.mediaUrl ? (
+                        <div className="absolute inset-0">
+                          <img src={job.mediaUrl} alt="10s Reel Preview" className="w-full h-full object-cover opacity-60" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#0A1020] via-transparent to-black/60" />
+                        </div>
+                      ) : (
+                        <div className="absolute inset-0 opacity-25">
+                          <div className="w-full h-full bg-[radial-gradient(circle_at_50%_40%,#C8A24A_0%,transparent_60%)]" />
+                        </div>
+                      )}
 
-                      {/* Top Reel Badge (English Only in both modes) */}
+                      {/* Top Reel Badge */}
                       <div className="relative flex items-center justify-between z-10">
-                        <span className="px-2 py-0.5 rounded bg-black/60 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
-                          {isUrdu ? 'REEL · 0:58 (UR VOICEOVER)' : 'REEL · 0:58 (EN VOICEOVER)'}
+                        <span className="px-2 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
+                          {(() => {
+                            const aiSec = job.duration || job.videoDuration || 10;
+                            const total = aiSec + 3;
+                            const mins = Math.floor(total / 60);
+                            const secs = total % 60;
+                            const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+                            return `REEL · ${timeStr} (${aiSec}s AI + 3s Outro)`;
+                          })()}
                         </span>
                         <button
-                          type="button"
-                          onClick={toggleReelPlayback}
-                          aria-label={isPlayingReel ? 'Pause Audio Preview' : 'Play Audio Preview'}
-                          className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3] hover:text-[#C8A24A] transition-colors"
+                          onClick={() => setIsPlayingReel(!isPlayingReel)}
+                          className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3]"
                         >
-                          {isPlayingReel ? <Pause className="w-3 h-3 text-[#3FB68B]" /> : <Play className="w-3 h-3" />}
+                          {isPlayingReel ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                         </button>
                       </div>
 
-                      {/* Kinetic Center Title & Citation (Strictly English in both modes) */}
-                      <div className="relative z-10 my-auto text-center px-1">
+                      {/* Kinetic Center Quote */}
+                      <div className="relative z-10 my-auto text-center px-2">
                         <span className="text-[10px] uppercase tracking-widest text-[#C8A24A] font-semibold block mb-1">
-                          {job.previewGraphic.subtitle || 'Statutory Analysis'}
+                          {job.statuteReference || 'Family Courts Act 1964'}
                         </span>
-                        <h4 className="font-serif text-base sm:text-lg font-bold text-[#F3EEE3] leading-snug drop-shadow-md">
+                        <h4 className="font-serif text-lg font-bold text-[#F3EEE3] leading-tight drop-shadow-md">
                           {job.previewGraphic.title}
                         </h4>
-                        <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/85 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E] max-w-[90%] truncate">
-                          {job.statuteReference || job.previewGraphic.courtCitation}
+                        <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/90 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
+                          {job.duration || job.videoDuration || 10}s Scenario + 3s Chambers Bumper ({(job.duration || job.videoDuration || 10) + 3}s Total)
                         </div>
                       </div>
 
-                      {/* Reel Bottom Details (English Only in both modes) */}
+                      {/* Reel Bottom Details */}
                       <div className="relative z-10 text-[9px] text-[#9AA4B8] flex items-center justify-between">
-                        <span className="flex items-center space-x-1 truncate max-w-[75%]">
-                          <Volume2 className="w-3 h-3 text-[#C8A24A] shrink-0" />
-                          <span className="truncate">
-                            {job.voiceoverAudioLabel || (isUrdu ? 'Urdu Voiceover · Rana Shujaa Farooq Adv High Court' : 'English Voiceover · Rana Shujaa Farooq Adv High Court')}
-                          </span>
+                        <span className="flex items-center space-x-1">
+                          <Volume2 className="w-3 h-3 text-[#C8A24A]" />
+                          <span>Original audio · Rana Shujaa Farooq Adv.</span>
                         </span>
-                        <span className="text-[#3FB68B] shrink-0">1080p 60fps</span>
+                        <span className="text-[#3FB68B]">1080p 60fps</span>
                       </div>
                     </div>
                   ) : (
-                    // Editorial Square Post Graphic (Strictly English)
+                    // Editorial Square Post Graphic
                     <div className="aspect-[1/1] bg-[#111A2E] p-4 flex flex-col justify-between relative border-y border-white/[0.04] overflow-hidden">
-                      <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A24A]/10 rounded-full blur-xl pointer-events-none" />
-                      
-                      {/* Chambers Header */}
-                      <div className="flex items-center justify-between border-b border-[#C8A24A]/25 pb-2">
-                        <span className="text-[9px] uppercase tracking-wider text-[#C8A24A] font-semibold">
-                          Legal Public Notice
-                        </span>
-                        <span className="text-[9px] text-[#9AA4B8] truncate">Rana Shujaa Farooq Adv High Court</span>
-                      </div>
+                      {job.mediaUrl ? (
+                        <div className="absolute inset-0">
+                          <img src={job.mediaUrl} alt={job.previewGraphic.title} className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A24A]/10 rounded-full blur-xl pointer-events-none" />
+                          
+                          {/* Chambers Header */}
+                          <div className="flex items-center justify-between border-b border-[#C8A24A]/25 pb-2">
+                            <span className="text-[9px] uppercase tracking-wider text-[#C8A24A] font-semibold">
+                              Legal Public Notice
+                            </span>
+                            <span className="text-[9px] text-[#9AA4B8]">Chambers of Rana Shujaa Farooq</span>
+                          </div>
 
-                      {/* Title & Statutory Highlights */}
-                      <div className="my-auto py-2">
-                        <h4 className="font-serif text-sm sm:text-base font-semibold text-[#F3EEE3] leading-snug mb-2">
-                          {job.previewGraphic.title}
-                        </h4>
-                        <ul className="space-y-1 text-[10px] text-[#F3EEE3]/80">
-                          {job.previewGraphic.points.map((pt, i) => (
-                            <li key={i} className="flex items-start space-x-1.5">
-                              <span className="text-[#C8A24A] font-bold">▪</span>
-                              <span>{pt}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                          {/* Title & Statutory Highlights */}
+                          <div className="my-auto py-2">
+                            <h4 className="font-serif text-base font-semibold text-[#F3EEE3] leading-snug mb-2">
+                              {job.previewGraphic.title}
+                            </h4>
+                            <ul className="space-y-1.5 text-[10px] text-[#F3EEE3]/80">
+                              {job.previewGraphic.points.map((pt, i) => (
+                                <li key={i} className="flex items-start space-x-1.5">
+                                  <span className="text-[#C8A24A] font-bold">▪</span>
+                                  <span>{pt}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
 
-                      {/* Footer Badge */}
-                      <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[8px] text-[#9AA4B8]">
-                        <span>{job.previewGraphic.courtCitation}</span>
-                        <span className="text-[#3FB68B]">Trust | Privacy | Completion</span>
-                      </div>
+                          {/* Footer Badge */}
+                          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[8px] text-[#9AA4B8]">
+                            <span>{job.previewGraphic.courtCitation}</span>
+                            <span className="text-[#3FB68B]">PBC Certified</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -311,35 +284,31 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     <Bookmark className="w-4 h-4 text-[#9AA4B8]" />
                   </div>
 
-                  {/* Likes & Short Caption (English only) */}
+                  {/* Likes & Short Caption */}
                   <div className="px-3 py-2 text-[10px] space-y-1">
-                    <p className="font-semibold text-[#F3EEE3]">3,820 likes</p>
+                    <p className="font-semibold text-[#F3EEE3]">2,410 likes</p>
                     <p className="text-[#9AA4B8] line-clamp-2">
-                      <span className="font-semibold text-[#F3EEE3] mr-1">rana_shujaa_farooq_adv_hc</span>
-                      {editableCaption.slice(0, 75)}...
+                      <span className="font-semibold text-[#F3EEE3] mr-1">rana_shujaa_farooq_adv</span>
+                      {job.caption.slice(0, 75)}...
                     </p>
                   </div>
                 </div>
               )}
 
-              {/* Facebook Styling (Strictly English) */}
+              {/* Facebook Styling */}
               {activePlatformTab === 'facebook' && (
                 <div className="bg-[#0A1020] rounded-[24px] overflow-hidden border border-white/[0.06] text-[#F3EEE3]">
                   {/* Facebook Page Header */}
                   <div className="px-3 py-2.5 flex items-center space-x-2.5 border-b border-white/[0.06]">
-                    <div className="w-8 h-8 rounded-full overflow-hidden border border-[#C8A24A] flex items-center justify-center shrink-0">
-                      <img
-                        src="/assets/logo.jpg"
-                        alt="Rana Shujaa Farooq Adv High Court"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="w-8 h-8 rounded-full bg-[#16223A] border border-[#C8A24A] flex items-center justify-center">
+                      <Scale className="w-4 h-4 text-[#C8A24A]" />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center space-x-1 font-semibold text-[11px] text-[#F3EEE3] truncate">
-                        <span className="truncate">Rana Shujaa Farooq Adv High Court</span>
-                        <span className="text-[#3FB68B] text-[10px] shrink-0">✔</span>
+                    <div>
+                      <div className="flex items-center space-x-1 font-semibold text-[11px] text-[#F3EEE3]">
+                        <span>Rana Shujaa Farooq Adv.</span>
+                        <span className="text-[#3FB68B] text-[10px]">✔</span>
                       </div>
-                      <span className="text-[9px] text-[#9AA4B8] block truncate">Advocates and Legal Consult · Just now · 🌍 Public</span>
+                      <span className="text-[9px] text-[#9AA4B8] block">Just now · 🌍 Public</span>
                     </div>
                   </div>
 
@@ -354,8 +323,8 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                       </h4>
                     </div>
                     <div className="text-[9px] text-[#9AA4B8] border-t border-white/[0.08] pt-2 flex items-center justify-between">
-                      <span>{job.statuteReference || 'Statutory Advisory'}</span>
-                      <span className="text-[#DFBE6E]">Trust | Privacy | Completion</span>
+                      <span>Family Courts Act 1964</span>
+                      <span className="text-[#DFBE6E]">Official Public Advisory</span>
                     </div>
                   </div>
 
@@ -363,9 +332,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   <div className="px-3 py-2 flex items-center justify-between text-[10px] border-b border-white/[0.04] text-[#9AA4B8]">
                     <span className="flex items-center space-x-1">
                       <span className="text-[#C8A24A]">👍 ❤️</span>
-                      <span>1,240 reactions</span>
+                      <span>840 reactions</span>
                     </span>
-                    <span>285 shares</span>
+                    <span>142 shares</span>
                   </div>
 
                   <div className="px-3 py-2 flex items-center justify-around text-xs text-[#9AA4B8]">
@@ -408,32 +377,27 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
           </div>
 
           {/* Right Column: Caption, Legal Citation, & Action Controls (7 cols) */}
-          <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
-            {/* Compliance Badge & Selected Language Indicator (English text only) */}
-            <div className="bg-[#16223A]/60 border border-[#3FB68B]/30 rounded-xl p-3 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-full bg-[#3FB68B]/15 border border-[#3FB68B]/40 flex items-center justify-center shrink-0">
-                  <CheckCircle2 className="w-4 h-4 text-[#3FB68B]" />
-                </div>
-                <div className="text-xs min-w-0">
-                  <span className="font-semibold text-[#3FB68B] block truncate">
-                    Punjab Bar Council Canons Verified
-                  </span>
-                  <span className="text-[#9AA4B8] text-[11px] block truncate">
-                    Trust | Privacy | Completion guaranteed
-                  </span>
-                </div>
+          <div className="lg:col-span-7 flex flex-col justify-between space-y-5">
+            {/* Compliance Badge */}
+            <div className="bg-[#16223A]/60 border border-[#3FB68B]/30 rounded-xl p-3.5 flex items-center space-x-3">
+              <div className="w-8 h-8 rounded-full bg-[#3FB68B]/15 border border-[#3FB68B]/40 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4 text-[#3FB68B]" />
               </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#C8A24A]/20 text-[#DFBE6E] border border-[#C8A24A]/30 shrink-0">
-                {isUrdu ? 'Urdu Voiceover (Asian Reach)' : 'English Voiceover (Global Reach)'}
-              </span>
+              <div className="text-xs">
+                <span className="font-semibold text-[#3FB68B] block">
+                  Punjab Bar Council Canons Verified
+                </span>
+                <span className="text-[#9AA4B8] text-[11px]">
+                  Pure public legal awareness. No fee solicitation or professional violation.
+                </span>
+              </div>
             </div>
 
-            {/* Caption Card with Edit capability (Strictly English LTR font-sans) */}
-            <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-4 relative text-left" dir="ltr">
+            {/* Caption Card with Edit capability */}
+            <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-4 relative">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/[0.06]">
                 <span className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8]">
-                  Post Caption & Pakistani Law Advisory
+                  Post Caption & Legal Advisory
                 </span>
                 <button
                   type="button"
@@ -449,10 +413,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 <div className="space-y-3">
                   <textarea
                     rows={8}
-                    dir="ltr"
                     value={editableCaption}
                     onChange={(e) => setEditableCaption(e.target.value)}
-                    className="w-full bg-[#111A2E] border border-white/10 rounded-lg p-3 text-xs sm:text-sm text-[#F3EEE3] focus:border-[#C8A24A] focus:outline-none resize-none font-sans text-left"
+                    className="w-full bg-[#111A2E] border border-white/10 rounded-lg p-3 text-xs sm:text-sm text-[#F3EEE3] focus:border-[#C8A24A] focus:outline-none resize-none font-sans"
                   />
                   <div className="flex justify-end space-x-2">
                     <button
@@ -472,10 +435,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div
-                  dir="ltr"
-                  className="text-xs sm:text-sm text-[#F3EEE3] leading-relaxed max-h-52 overflow-y-auto whitespace-pre-wrap pr-2 font-sans select-text text-left"
-                >
+                <div className="text-xs sm:text-sm text-[#F3EEE3] leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap pr-2">
                   {editableCaption}
                 </div>
               )}
@@ -561,7 +521,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                   Done, sir. Your post is live.
                 </h4>
                 <p className="text-sm text-[#9AA4B8] mb-6 leading-relaxed">
-                  Successfully broadcast across {job.platform === 'both' ? 'Instagram and Facebook' : job.platform}. Rana Shujaa Farooq Adv High Court — Advocates and Legal Consult.
+                  Successfully broadcast across {job.platform === 'both' ? 'Instagram and Facebook' : job.platform}. All legal citations and compliance canons are active.
                 </p>
 
                 <div className="space-y-3">

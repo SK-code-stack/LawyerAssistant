@@ -8,27 +8,24 @@ import {
   ScheduleChoice,
   SocialJob,
   HistoryRecord,
-  VideoLanguage,
 } from './types';
-import { INITIAL_HISTORY, parseSpokenCommand, generateMockJob } from './services/mockData';
+import { parseSpokenCommand, generateMockJob } from './services/mockData';
+import { api, ActiveJobError, QuotaExceededError } from './services/api';
 import {
   startListening,
   stopListening,
   cancelListening,
-  submitCommand,
-  approveJob,
-  publishJob,
   voiceService,
 } from './services/voiceStub';
-import { finalizeReelForLanguage } from './services/reelGenerator';
 import { Header } from './components/Header';
 import { AvatarOrb } from './components/AvatarOrb';
 import { ConfirmationCard } from './components/ConfirmationCard';
 import { WorkFloor } from './components/WorkFloor';
-import { ReelLanguageSelector } from './components/ReelLanguageSelector';
 import { PreviewModal } from './components/PreviewModal';
 import { CommandBar } from './components/CommandBar';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { SettingsModal } from './components/SettingsModal';
+import { QuotaScheduleModal } from './components/QuotaScheduleModal';
 import { ErrorBanner } from './components/ErrorBanner';
 
 export function App() {
@@ -38,21 +35,32 @@ export function App() {
   const [transcript, setTranscript] = useState<string>('');
   const [isSilentWarning, setIsSilentWarning] = useState<boolean>(false);
   const [languageMode, setLanguageMode] = useState<LanguageMode>('auto');
-
-  // Video Language Choice: Chosen BEFORE generation and strictly used by whole pipeline
-  const [pendingPrompt, setPendingPrompt] = useState<string>('');
-  const [videoLanguage, setVideoLanguage] = useState<VideoLanguage>('English');
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // Active Job flow states
   const [activeJob, setActiveJob] = useState<SocialJob | null>(null);
-  const [showLanguageSelect, setShowLanguageSelect] = useState<boolean>(false); // Step 1: Asked first!
-  const [showConfirmation, setShowConfirmation] = useState<boolean>(false);     // Step 2: Confirmation card
-  const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);           // Step 3: Work floor
-  const [showPreview, setShowPreview] = useState<boolean>(false);               // Step 4: Final preview
+  const [showConfirmation, setShowConfirmation] = useState<boolean>(false);
+  const [showWorkFloor, setShowWorkFloor] = useState<boolean>(false);
+  const [showPreview, setShowPreview] = useState<boolean>(false);
 
-  // History & Drawer
-  const [historyList, setHistoryList] = useState<HistoryRecord[]>(INITIAL_HISTORY);
+  // History & Settings Modals
+  const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+
+  // Quota Limit -> Schedule Pending Modal
+  const [quotaModalState, setQuotaModalState] = useState<{
+    isOpen: boolean;
+    message: string;
+    command: string;
+    platform?: PlatformChoice;
+    format?: FormatChoice;
+    duration?: number;
+  }>({
+    isOpen: false,
+    message: '',
+    command: '',
+  });
 
   // Error banners
   const [errorState, setErrorState] = useState<{
@@ -89,6 +97,36 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [orbState, isHistoryOpen]);
 
+  // Automated testing / screenshot hooks
+  useEffect(() => {
+    (window as any).__triggerListening = (text: string) => {
+      setErrorState(null);
+      setOrbState('listening');
+      setTranscript(text);
+    };
+    (window as any).__triggerConfirmation = (text: string) => {
+      processCommandText(text);
+    };
+    (window as any).__triggerPreview = (topic: string) => {
+      const job = generateMockJob(topic, 'both', 'reel', topic, 'now');
+      setActiveJob(job);
+      setShowConfirmation(false);
+      setShowWorkFloor(false);
+      setShowPreview(true);
+      setOrbState('done');
+    };
+    (window as any).__openHistory = () => {
+      setIsHistoryOpen(true);
+    };
+
+    // Load persistent history from Django Neon backend on mount
+    api.fetchHistory().then((records) => {
+      if (records && records.length > 0) {
+        setHistoryList(records);
+      }
+    }).catch(console.warn);
+  }, []);
+
   // Voice Recognition Flow
   const handleStartListening = useCallback(async () => {
     setErrorState(null);
@@ -96,7 +134,7 @@ export function App() {
     setIsSilentWarning(false);
     setOrbState('listening');
 
-    await startListening(languageMode, {
+    const success = await startListening(languageMode, {
       onInterimResult: (currentText) => {
         setTranscript(currentText);
       },
@@ -111,6 +149,7 @@ export function App() {
       },
       onError: (errMessage) => {
         console.warn('Voice notice:', errMessage);
+        // Do not force idle; keep listening active so mobile advocate sees transcript box and controls
       },
       onStateChange: (state) => {
         if (state === 'idle' && orbState === 'listening') {
@@ -124,13 +163,13 @@ export function App() {
     const finalWords = stopListening();
     let commandText = (finalWords || transcript).trim();
 
-    // If microphone didn't capture or was muted, use default legal reel prompt
+    // If microphone didn't capture or was muted, gracefully use default legal reel prompt
     if (!commandText) {
       commandText = 'Instagram aur Facebook dono pe aik reel banao khula pe';
       setTranscript(commandText);
     }
 
-    processPrompt(commandText);
+    await processCommandText(commandText);
   }, [transcript]);
 
   const handleCancelListening = useCallback(() => {
@@ -139,42 +178,16 @@ export function App() {
     setOrbState('idle');
   }, []);
 
-  /**
-   * REQUIRED FLOW STEP 1:
-   * User prompt (voice or text) -> Language Question shown with 2 buttons ("English", "Urdu").
-   * Nothing (models, script, video) may start until the user clicks a button!
-   */
-  const processPrompt = (commandText: string) => {
-    const text = commandText.trim() || 'Instagram aur Facebook dono pe aik reel banao khula pe';
-    setPendingPrompt(text);
-    setTranscript(text);
-
-    // Hide other views and show the language selection question immediately
+  // Process typed or spoken command through Chief of Staff logic
+  const processCommandText = async (commandText: string) => {
+    setOrbState('thinking');
     setShowConfirmation(false);
     setShowWorkFloor(false);
     setShowPreview(false);
-    setShowLanguageSelect(true);
-    setOrbState('speaking');
-
-    // Spoken prompt asking for preferred language
-    voiceService.speak('Aap video kis language mein banwana chahte hain? English ya Urdu?', () => {
-      setOrbState('idle');
-    });
-  };
-
-  /**
-   * REQUIRED FLOW STEP 2:
-   * User clicks "English" or "Urdu" on the question card.
-   * Stores video_language, disables buttons to prevent double clicks, then starts the pipeline.
-   */
-  const handleLanguageSelected = async (chosenLanguage: VideoLanguage) => {
-    setVideoLanguage(chosenLanguage);
-    setShowLanguageSelect(false);
-    setOrbState('thinking');
 
     try {
-      // Pass video_language directly to the agent / orchestrator pipeline
-      const job = await submitCommand(pendingPrompt, chosenLanguage);
+      // Connect to Django backend with fallback
+      const job = await api.submitCommand(commandText);
       setActiveJob(job);
       setOrbState('speaking');
 
@@ -184,130 +197,125 @@ export function App() {
       });
 
       setShowConfirmation(true);
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof ActiveJobError) {
+        // Concurrency Lock: Advocate has an active in-progress job
+        setErrorState({
+          type: 'general',
+          message: `${err.message} Automatically resuming ongoing campaign.`,
+        });
+        setActiveJob(err.activeJob);
+        setOrbState('working');
+        setShowWorkFloor(true);
+        return;
+      }
+
+      if (err instanceof QuotaExceededError) {
+        // Daily Quota reached -> show alert and offer to save & schedule for a future date
+        setQuotaModalState({
+          isOpen: true,
+          message: err.message,
+          command: commandText,
+        });
+        setOrbState('idle');
+        return;
+      }
+
       setErrorState({
         type: 'general',
-        message: 'Could not process command. Please try again.',
+        message: err?.message || 'Could not process command. Please try again.',
       });
       setOrbState('idle');
     }
   };
-
-  // Automated testing / screenshot hooks
-  useEffect(() => {
-    (window as any).__triggerListening = (text: string) => {
-      setErrorState(null);
-      setOrbState('listening');
-      setTranscript(text);
-    };
-    (window as any).__triggerPrompt = (text: string) => {
-      processPrompt(text);
-    };
-    (window as any).__selectVideoLanguage = (lang: VideoLanguage) => {
-      handleLanguageSelected(lang);
-    };
-    (window as any).__triggerConfirmation = (text: string, optionalLang?: VideoLanguage) => {
-      if (optionalLang) {
-        setPendingPrompt(text);
-        setTranscript(text);
-        handleLanguageSelected(optionalLang);
-      } else {
-        processPrompt(text);
-      }
-    };
-    (window as any).__triggerPreview = (topic: string, lang: VideoLanguage = 'English') => {
-      const initialJob = generateMockJob(topic, 'both', 'reel', topic, 'now', lang);
-      setActiveJob(initialJob);
-      setVideoLanguage(lang);
-      setShowConfirmation(false);
-      setShowWorkFloor(false);
-      setShowLanguageSelect(false);
-      setShowPreview(true);
-      setOrbState('done');
-    };
-    (window as any).__openHistory = () => {
-      setIsHistoryOpen(true);
-    };
-  }, [pendingPrompt]);
 
   // Advocate approves the Confirmation Card
   const handleApproveConfirmation = async (data: {
     topic: string;
     platform: PlatformChoice;
     format: FormatChoice;
+    duration?: number;
     schedule: ScheduleChoice;
     customTime?: string;
   }) => {
     if (!activeJob) return;
 
-    const updatedJob: SocialJob = {
-      ...activeJob,
-      detectedTopic: data.topic,
-      platform: data.platform,
-      format: data.format,
-      schedule: data.schedule,
-      scheduledTimeText: data.customTime,
-      previewGraphic: {
-        ...activeJob.previewGraphic,
-        title: data.topic,
-      },
-    };
+    try {
+      setShowConfirmation(false);
+      setOrbState('working');
+      setShowWorkFloor(true);
 
-    setActiveJob(updatedJob);
-    setShowConfirmation(false);
-    setOrbState('working');
-    setShowWorkFloor(true);
-
-    await approveJob(updatedJob.id);
-  };
-
-  /**
-   * Tiny office completes reel generation in the pre-selected language.
-   * Directly finalizes and opens the Preview modal (NO second language choice step!).
-   */
-  const handleWorkFloorComplete = () => {
-    setShowWorkFloor(false);
-    if (activeJob) {
-      const langKey = (activeJob.video_language || videoLanguage) === 'Urdu' ? 'urdu' : 'english';
-      const finalized = finalizeReelForLanguage(activeJob, langKey);
-      setActiveJob(finalized);
-      setShowPreview(true);
-      setOrbState('speaking');
-
-      const speakMsg = langKey === 'urdu'
-        ? (finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔ فیملی عدالت کے متعلق اپنے قانونی حقوق سے باخبر رہیں۔')
-        : 'Sir, your reel, statutory references, and hashtags are ready for review.';
-
-      voiceService.speak(speakMsg, () => {
-        setOrbState('done');
+      const updatedJob = await api.approveJob(activeJob.id, {
+        topic: data.topic,
+        platform: data.platform,
+        format: data.format,
+        duration: data.duration,
+        schedule: data.schedule,
+        customTime: data.customTime,
       });
-    } else {
-      setShowPreview(true);
-      setOrbState('done');
+
+      setActiveJob(updatedJob);
+    } catch (err: any) {
+      if (err instanceof QuotaExceededError) {
+        setQuotaModalState({
+          isOpen: true,
+          message: err.message,
+          command: activeJob.transcript || data.topic,
+          platform: data.platform,
+          format: data.format,
+          duration: data.duration,
+        });
+        setShowWorkFloor(false);
+        setOrbState('idle');
+      } else {
+        setErrorState({
+          type: 'general',
+          message: err?.message || 'Could not start generation. Please try again.',
+        });
+        setShowWorkFloor(false);
+        setOrbState('idle');
+      }
     }
   };
 
-  // Switch language directly inside PreviewModal
-  const handleLanguageSwitchInPreview = (newLanguage: 'urdu' | 'english') => {
-    if (!activeJob) return;
-    const finalized = finalizeReelForLanguage(activeJob, newLanguage);
-    setActiveJob(finalized);
-    setVideoLanguage(newLanguage === 'urdu' ? 'Urdu' : 'English');
-    if (newLanguage === 'urdu') {
-      voiceService.speak(finalized.voiceoverScript || 'السلام علیکم، میں ایڈووکیٹ رانا شجاع فاروق، ہائی کورٹ۔');
-    } else {
-      voiceService.speak('Switched to English narration.');
+  // Tiny office completes work
+  const handleWorkFloorComplete = useCallback((completedJob?: SocialJob) => {
+    if (completedJob) {
+      setActiveJob(completedJob);
     }
-  };
+    setShowWorkFloor(false);
+    setShowPreview(true);
+    setOrbState('speaking');
+    voiceService.speak('The drafts and Bar Council compliance verifications are ready for your inspection, sir.', () => {
+      setOrbState('done');
+    });
+  }, []);
+
+  const handleWorkFloorFail = useCallback((errorMessage: string) => {
+    setShowWorkFloor(false);
+    setOrbState('idle');
+    setErrorState({
+      type: 'general',
+      message: errorMessage,
+    });
+  }, []);
 
   // Advocate publishes now
-  const handlePublishNow = async () => {
-    if (!activeJob) return;
+  const handlePublishNow = async (): Promise<boolean> => {
+    if (!activeJob) return false;
+
+    const result = await api.publishJob(activeJob.id, activeJob.caption);
+    if (!result.success) {
+      setErrorState({
+        type: 'general',
+        message: result.error || 'Publishing to Meta failed. Please check your Meta credentials in Settings.',
+      });
+      return false;
+    }
+
     setOrbState('done');
 
-    await publishJob(activeJob.id, activeJob.platform);
-
-    // Append to history records
+    // Append or refresh history records
     const newRecord: HistoryRecord = {
       id: activeJob.id,
       title: activeJob.detectedTopic,
@@ -316,45 +324,57 @@ export function App() {
       format: activeJob.format,
       timestamp: 'Just now',
       status: activeJob.schedule === 'now' ? 'Published' : 'Scheduled',
-      engagement: activeJob.schedule === 'now' ? 'Live · 120 likes · 45 shares' : `Scheduled for ${activeJob.schedule}`,
+      engagement: activeJob.schedule === 'now' ? 'Live · 0 likes · 0 shares' : `Scheduled for ${activeJob.schedule}`,
       captionExcerpt: activeJob.caption.slice(0, 85) + '...',
-      likes: 120,
-      shares: 45,
-      comments: 18,
-      views: '1.4K',
-      reach: '1.2K',
-      postUrl: activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv',
+      likes: 0,
+      shares: 0,
+      comments: 0,
+      views: '0',
+      reach: '0',
+      postUrl: result.url || (activeJob.platform === 'facebook' ? 'https://facebook.com/ranashujaafarooqadv' : 'https://instagram.com/rana_shujaa_farooq_adv'),
+      mediaUrl: activeJob.mediaUrl,
+      mediaType: activeJob.mediaType,
     };
 
     setHistoryList((prev) => [newRecord, ...prev]);
+
+    // Refresh from database
+    api.fetchHistory().then(setHistoryList).catch(console.warn);
+    return true;
   };
 
   const handleDismissToCommandDesk = () => {
+    voiceService.stopSpeaking();
     setShowPreview(false);
-    setShowLanguageSelect(false);
     setShowWorkFloor(false);
     setShowConfirmation(false);
     setActiveJob(null);
-    setPendingPrompt('');
     setTranscript('');
     setOrbState('idle');
   };
 
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      voiceService.setSoundMuted(next);
+      if (next && orbState === 'speaking') {
+        setOrbState(showPreview ? 'done' : 'idle');
+      }
+      return next;
+    });
+  }, [orbState, showPreview]);
+
   const handleSelectHistoryRecord = (record: HistoryRecord) => {
-    const rawJob = generateMockJob(
+    const job = generateMockJob(
       record.transcript,
       record.platform,
       record.format,
       record.title,
-      'now',
-      'English'
+      'now'
     );
-    const finalized = finalizeReelForLanguage(rawJob, 'english');
-    setActiveJob(finalized);
-    setVideoLanguage('English');
+    setActiveJob(job);
     setShowConfirmation(false);
     setShowWorkFloor(false);
-    setShowLanguageSelect(false);
     setShowPreview(true);
     setOrbState('done');
   };
@@ -364,7 +384,7 @@ export function App() {
     voiceService.setLanguageMode(mode);
   };
 
-  const hasActiveJob = showLanguageSelect || showConfirmation || showWorkFloor || showPreview;
+  const hasActiveJob = showConfirmation || showWorkFloor || showPreview;
 
   return (
     <div
@@ -376,10 +396,20 @@ export function App() {
           : 'pb-32 lg:pb-0 lg:h-screen lg:overflow-hidden'
       }`}
     >
-      {/* 1. Dignified Law-Firm Header with Official Logo & Profile */}
+      {/* 1. Dignified Law-Firm Header */}
       <Header
-        onOpenHistory={() => setIsHistoryOpen(true)}
+        onOpenHistory={() => {
+          setIsHistoryOpen(true);
+          api.fetchHistory(true).then((records) => {
+            if (records) {
+              setHistoryList(records);
+            }
+          }).catch(console.warn);
+        }}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         historyCount={historyList.length}
+        isMuted={isMuted}
+        onToggleMute={handleToggleMute}
       />
 
       {/* Main Single Centered Column */}
@@ -421,9 +451,11 @@ export function App() {
             micVolume={micVolume}
             transcript={transcript}
             isSilentWarning={isSilentWarning}
-            compact={hasActiveJob}
+            compact={showConfirmation || showWorkFloor || showPreview}
             languageMode={languageMode}
             onLanguageChange={handleLanguageChange}
+            isMuted={isMuted}
+            onToggleMute={handleToggleMute}
             onTap={() => {
               if (orbState === 'idle') {
                 handleStartListening();
@@ -437,22 +469,8 @@ export function App() {
           />
         </section>
 
-        {/* STEP 1: Pre-generation Language Choice Question */}
+        {/* 3. Confirmation Card (Step 2) */}
         <AnimatePresence mode="wait">
-          {showLanguageSelect && (
-            <motion.section
-              key="language-question-step"
-              aria-label="Reel Delivery Language Question"
-              className="w-full"
-            >
-              <ReelLanguageSelector
-                promptText={pendingPrompt || transcript}
-                onSelectLanguage={handleLanguageSelected}
-              />
-            </motion.section>
-          )}
-
-          {/* STEP 2: Confirmation Card with selected videoLanguage badge */}
           {showConfirmation && activeJob && (
             <motion.section
               key="confirmation-step"
@@ -464,19 +482,22 @@ export function App() {
                 initialTopic={activeJob.detectedTopic}
                 initialPlatform={activeJob.platform}
                 initialFormat={activeJob.format}
+                initialDuration={activeJob.duration || activeJob.videoDuration || 10}
                 initialSchedule={activeJob.schedule}
-                videoLanguage={activeJob.video_language || videoLanguage}
+                isMuted={isMuted}
+                onToggleMute={handleToggleMute}
                 onApprove={handleApproveConfirmation}
                 onChange={() => {
+                  voiceService.stopSpeaking();
                   setShowConfirmation(false);
-                  setShowLanguageSelect(true);
                   setOrbState('idle');
                 }}
+                onClose={handleDismissToCommandDesk}
               />
             </motion.section>
           )}
 
-          {/* STEP 3: Tiny Office Work Floor (Assembling in chosen video_language) */}
+          {/* 5. Tiny Office Work Floor (Step 3) */}
           {showWorkFloor && activeJob && (
             <motion.section
               key="workfloor-step"
@@ -486,11 +507,12 @@ export function App() {
               <WorkFloor
                 job={activeJob}
                 onComplete={handleWorkFloorComplete}
+                onFail={handleWorkFloorFail}
               />
             </motion.section>
           )}
 
-          {/* STEP 4: Realistic Phone Preview & Final Publication */}
+          {/* 6. Realistic Phone Preview & Final Publication (Step 4) */}
           {showPreview && activeJob && (
             <motion.section
               key="preview-step"
@@ -500,7 +522,6 @@ export function App() {
               <PreviewModal
                 job={activeJob}
                 onPublishNow={handlePublishNow}
-                onLanguageSwitch={handleLanguageSwitchInPreview}
                 onEditCaption={(newCap) => {
                   setActiveJob((prev) => (prev ? { ...prev, caption: newCap } : null));
                 }}
@@ -532,7 +553,7 @@ export function App() {
         onStartListening={handleStartListening}
         onSubmitListening={handleSubmitListening}
         onCancelListening={handleCancelListening}
-        onSubmitTextCommand={processPrompt}
+        onSubmitTextCommand={processCommandText}
       />
 
       {/* 8. History Slide-over Drawer */}
@@ -541,7 +562,32 @@ export function App() {
         onClose={() => setIsHistoryOpen(false)}
         records={historyList}
         onSelectRecord={handleSelectHistoryRecord}
-        onRerunTopic={(topic) => processPrompt(topic)}
+        onRerunTopic={(topic) => processCommandText(topic)}
+      />
+
+      {/* 9. Chambers Video Outro Settings Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
+
+      {/* 10. Daily Quota Reached -> Save & Schedule Pending Modal */}
+      <QuotaScheduleModal
+        isOpen={quotaModalState.isOpen}
+        alertMessage={quotaModalState.message}
+        initialCommand={quotaModalState.command}
+        initialPlatform={quotaModalState.platform}
+        initialFormat={quotaModalState.format}
+        initialDuration={quotaModalState.duration}
+        onClose={() => setQuotaModalState((prev) => ({ ...prev, isOpen: false }))}
+        onScheduled={(scheduledLabel) => {
+          setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+          setErrorState({
+            type: 'general',
+            message: `Prompt saved & scheduled for ${scheduledLabel} (Status: Pending in History).`,
+          });
+          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        }}
       />
     </div>
   );

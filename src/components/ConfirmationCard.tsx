@@ -1,23 +1,27 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { PlatformChoice, FormatChoice, ScheduleChoice, VideoLanguage } from '../types';
-import { Check, Edit3, Clock, Share2, Video, FileText, ArrowRight, X, Globe } from 'lucide-react';
+import { PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+import { Check, Edit3, Clock, Share2, Video, FileText, ArrowRight, X, Volume2, VolumeX } from 'lucide-react';
 
 interface ConfirmationCardProps {
   avatarReply: string;
   initialTopic: string;
   initialPlatform: PlatformChoice;
   initialFormat: FormatChoice;
+  initialDuration?: number;
   initialSchedule: ScheduleChoice;
-  videoLanguage?: VideoLanguage;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
   onApprove: (data: {
     topic: string;
     platform: PlatformChoice;
     format: FormatChoice;
+    duration?: number;
     schedule: ScheduleChoice;
     customTime?: string;
   }) => void;
   onChange: () => void;
+  onClose?: () => void;
 }
 
 export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
@@ -25,14 +29,18 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialTopic,
   initialPlatform,
   initialFormat,
+  initialDuration = 10,
   initialSchedule,
-  videoLanguage = 'English',
+  isMuted = false,
+  onToggleMute,
   onApprove,
   onChange,
+  onClose,
 }) => {
   const [topic, setTopic] = useState(initialTopic);
   const [platform, setPlatform] = useState<PlatformChoice>(initialPlatform);
   const [format, setFormat] = useState<FormatChoice>(initialFormat);
+  const [duration, setDuration] = useState<number>(initialDuration);
   const [schedule, setSchedule] = useState<ScheduleChoice>(initialSchedule);
   const [customTime, setCustomTime] = useState('18:00');
 
@@ -41,6 +49,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
       topic: topic.trim() || initialTopic,
       platform,
       format,
+      duration: format === 'post' ? undefined : duration,
       schedule,
       customTime: schedule === 'pick_time' ? customTime : undefined,
     });
@@ -60,26 +69,46 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
 
         {/* Chief of Staff Voice Reply Quote */}
         <div className="mb-4 pb-3.5 border-b border-white/[0.08]">
-          <div className="flex items-center space-x-2 mb-1">
-            <span className="w-2 h-2 rounded-full bg-[#C8A24A]" />
-            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#C8A24A]">
-              Personal Chief of Staff
-            </span>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center space-x-2">
+              <span className="w-2 h-2 rounded-full bg-[#C8A24A]" />
+              <span className="text-[10px] uppercase tracking-wider font-semibold text-[#C8A24A]">
+                Personal Chief of Staff
+              </span>
+            </div>
+
+            <div className="flex items-center space-x-1.5">
+              {onToggleMute && (
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  aria-label={isMuted ? 'Unmute AI Voice' : 'Mute AI Voice'}
+                  title={isMuted ? 'AI Voice Muted (Click to unmute)' : 'Mute AI Voice (Stop speaking)'}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-medium flex items-center space-x-1 transition-all focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/50 ${
+                    isMuted
+                      ? 'bg-[#0A1020] border-white/10 text-[#9AA4B8] hover:text-[#F3EEE3]'
+                      : 'bg-[#16223A] border-[#C8A24A]/40 text-[#C8A24A] hover:bg-[#C8A24A]/15'
+                  }`}
+                >
+                  {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  <span>{isMuted ? 'Muted' : 'Mute'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose || onChange}
+                aria-label="Close without saving"
+                title="Close without proceeding or saving"
+                className="p-1.5 rounded-lg bg-[#0A1020] border border-white/10 text-[#9AA4B8] hover:text-[#F3EEE3] hover:border-white/25 transition-colors focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
           <p className="font-serif text-base sm:text-lg text-[#F3EEE3] leading-snug">
             &ldquo;{avatarReply}&rdquo;
           </p>
-
-          <div className="mt-2.5 flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#0A1020]/80 border border-[#C8A24A]/20 text-xs">
-            <span className="text-[#9AA4B8] flex items-center space-x-1.5">
-              <Globe className="w-3.5 h-3.5 text-[#C8A24A]" />
-              <span>Selected Video Language:</span>
-            </span>
-            <span className="font-semibold text-[#DFBE6E] bg-[#16223A] px-2 py-0.5 rounded border border-[#C8A24A]/30">
-              {videoLanguage === 'Urdu' ? 'Urdu Voiceover (Asian Reach)' : 'English (Global Reach)'}
-            </span>
-          </div>
-
         </div>
 
         {/* Big Simple Controls */}
@@ -147,6 +176,58 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
               })}
             </div>
           </div>
+
+          {/* 2b. Reel Duration Control (10s to 90s, default 10s) */}
+          {(format === 'reel' || format === 'both') && (
+            <div className="bg-[#0A1020] p-3 sm:p-3.5 rounded-xl border border-white/[0.06] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] flex items-center space-x-1.5">
+                  <Video className="w-3.5 h-3.5 text-[#C8A24A]" />
+                  <span>Video Duration:</span>
+                  <span className="text-[#DFBE6E] font-bold text-sm">{duration}s</span>
+                </label>
+                <span className="text-[10px] text-[#3FB68B] font-medium bg-[#3FB68B]/10 px-2 py-0.5 rounded border border-[#3FB68B]/20">
+                  {duration}s AI + 3s Card = {duration + 3}s Total
+                </span>
+              </div>
+
+              {/* Quick Presets */}
+              <div className="grid grid-cols-5 gap-1.5">
+                {[10, 20, 30, 60, 90].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setDuration(sec)}
+                    className={`py-1.5 text-xs font-semibold rounded-lg transition-all text-center ${
+                      duration === sec
+                        ? 'bg-[#16223A] text-[#C8A24A] border border-[#C8A24A]/50 shadow-[0_0_8px_rgba(200,162,74,0.2)]'
+                        : 'text-[#9AA4B8] hover:text-[#F3EEE3] bg-white/[0.02] border border-transparent'
+                    }`}
+                  >
+                    {sec === 10 ? '10s (+3s)' : sec === 90 ? '90s (Max)' : `${sec}s`}
+                  </button>
+                ))}
+              </div>
+
+              {/* Slider */}
+              <div className="space-y-1 pt-1">
+                <input
+                  type="range"
+                  min={10}
+                  max={90}
+                  step={5}
+                  value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                  className="w-full h-1.5 bg-[#16223A] rounded-lg appearance-none cursor-pointer accent-[#C8A24A]"
+                />
+                <div className="flex justify-between text-[10px] text-[#9AA4B8]">
+                  <span>Min: 10s (13s w/ Card)</span>
+                  <span className="text-[#C8A24A]">+{3}s Outro Card Auto-Added</span>
+                  <span>Max: 90s (93s w/ Card)</span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 3. Topic: Editable Input */}
           <div>
