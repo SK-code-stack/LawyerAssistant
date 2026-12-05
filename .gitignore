@@ -25,6 +25,7 @@ pnpm-debug.log*
 # Operating system files
 .DS_Store
 Thumbs.db
+<<<<<<< HEAD
 
 # Python / Django
 __pycache__/
@@ -38,3 +39,8 @@ media/
 .pytest_cache/
 .coverage
 htmlcov/
+=======
+.venv/
+node_modules/
+.env
+>>>>>>> 958b83c216dec1d78898b2855c8d03903ca48325

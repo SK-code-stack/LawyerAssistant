@@ -2,14 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { SocialJob } from '../types';
 import { AGENT_CHARACTERS, CHIEF_OF_STAFF_THOUGHTS } from '../services/mockData';
+import { api } from '../services/api';
 import { Clock, ShieldCheck, Sparkles, CheckCircle2, Bot } from 'lucide-react';
 
 interface WorkFloorProps {
   job: SocialJob;
-  onComplete: () => void;
+  onComplete: (completedJob?: SocialJob) => void;
+  onFail?: (errorMessage: string) => void;
 }
 
-export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
+export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [progress, setProgress] = useState(12);
   const [activeAgentIndex, setActiveAgentIndex] = useState(0);
@@ -23,18 +25,41 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
   // If post only, video editor can be marked as bypassed/skipped
   const activeAgentCount = isReel ? 6 : 5;
 
-  // 1. Overall Progress & Chief of Staff Commentary Timer
+  // 1. Overall Progress & Chief of Staff Commentary Timer with Live Backend Polling
   useEffect(() => {
+    let isCompleted = false;
     const startTime = Date.now();
-    const duration = 12000; // 12 seconds realistic simulated pipeline
+    const duration = 12000;
+
+    // Background status polling for Gemini Omni / serverless operations
+    const pollInterval = setInterval(async () => {
+      if (job.id && !isCompleted) {
+        const liveStatus = await api.getJobStatus(job.id);
+        if (liveStatus?.status === 'completed' && !isCompleted) {
+          isCompleted = true;
+          setProgress(100);
+          setSecondsRemaining(0);
+          clearInterval(progressInterval);
+          clearInterval(pollInterval);
+          setTimeout(() => onComplete(liveStatus), 800);
+        } else if (liveStatus?.status === 'failed' && !isCompleted) {
+          isCompleted = true;
+          clearInterval(progressInterval);
+          clearInterval(pollInterval);
+          onFail?.(liveStatus.statusMessage || 'Video generation failed. Please try again.');
+        }
+      }
+    }, 2500);
 
     const progressInterval = setInterval(() => {
       const elapsed = Date.now() - startTime;
-      const pct = Math.min(100, Math.round((elapsed / duration) * 100));
+      // If backend already completed (e.g. post graphic or fallback), allow 100%; otherwise hold at 90% until backend finishes
+      const maxPct = job.status === 'processing' ? 90 : 100;
+      const pct = Math.min(maxPct, Math.round((elapsed / duration) * maxPct));
       setProgress(pct);
 
       const remaining = Math.max(0, Math.ceil((duration - elapsed) / 1000));
-      setSecondsRemaining(remaining);
+      setSecondsRemaining(job.status === 'processing' && pct >= 90 ? 5 : remaining);
 
       // Determine active agent based on progress
       const currentIdx = Math.min(
@@ -43,9 +68,11 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
       );
       setActiveAgentIndex(currentIdx);
 
-      if (pct >= 100) {
+      if (job.status !== 'processing' && pct >= 100 && !isCompleted) {
+        isCompleted = true;
         clearInterval(progressInterval);
-        setTimeout(onComplete, 1200);
+        clearInterval(pollInterval);
+        setTimeout(() => onComplete(job), 1200);
       }
     }, 200);
 
@@ -67,10 +94,11 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
 
     return () => {
       clearInterval(progressInterval);
+      clearInterval(pollInterval);
       clearInterval(thoughtInterval);
       clearInterval(bubbleInterval);
     };
-  }, [activeAgentCount, onComplete]);
+  }, [activeAgentCount, job.id, job.status, onComplete, onFail]);
 
   // 2. High Performance 60FPS Canvas "Tiny Office" Animation
   useEffect(() => {
@@ -362,7 +390,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete }) => {
             </div>
             <button
               type="button"
-              onClick={onComplete}
+              onClick={() => onComplete(job)}
               className="text-[11px] font-medium text-[#C8A24A] hover:text-[#DFBE6E] bg-[#16223A] border border-[#C8A24A]/30 hover:border-[#C8A24A]/60 px-2.5 py-2 rounded-xl transition-all whitespace-nowrap"
             >
               Skip to Review ➔

@@ -10,8 +10,6 @@ export type PlatformChoice = 'instagram' | 'facebook' | 'both';
 export type FormatChoice = 'post' | 'reel' | 'both';
 export type ScheduleChoice = 'now' | 'evening' | 'pick_time';
 export type LanguageMode = 'auto' | 'urdu' | 'english';
-export type ReelLanguage = 'urdu' | 'english';
-export type VideoLanguage = 'English' | 'Urdu';
 
 export type AgentRole =
   | 'researcher'
@@ -42,19 +40,20 @@ export interface SocialJob {
   avatarReply: string;
   platform: PlatformChoice;
   format: FormatChoice;
+  duration?: number;
+  videoDuration?: number;
   schedule: ScheduleChoice;
   scheduledTimeText?: string;
   progress: number;
   activeAgentIndex: number;
+  activeAgent?: string;
+  status?: 'draft' | 'queued' | 'processing' | 'completed' | 'published' | 'failed';
+  statusMessage?: string;
   caption: string;
   hashtags: string[];
   statuteReference: string;
-  video_language?: VideoLanguage;
-  reelLanguage?: 'urdu' | 'english';
-  voiceoverScript?: string; // Internal spoken narration in Urdu or English for TTS only - NEVER shown in post UI
-  scriptText?: string;
-  voiceoverAudioLabel?: string;
-  pakistanLawReference?: string | null;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'video' | 'none';
   publishedAt?: string;
   previewGraphic: {
     title: string;
@@ -77,13 +76,22 @@ export interface HistoryRecord {
   platform: PlatformChoice;
   format: FormatChoice;
   timestamp: string;
-  status: 'Published' | 'Scheduled' | 'Draft';
+  status: 'Published' | 'Scheduled' | 'Pending' | 'Draft';
   engagement: string;
+  caption?: string;
   captionExcerpt: string;
+  scheduledFor?: string | null;
   likes?: number;
   shares?: number;
   comments?: number;
   views?: string;
   reach?: string;
   postUrl?: string;
+  facebookUrl?: string | null;
+  instagramUrl?: string | null;
+  mediaUrl?: string | null;
+  mediaType?: 'image' | 'video' | 'none';
+  mediaExpired?: boolean;
+  mediaExpiresAt?: string | null;
 }
+

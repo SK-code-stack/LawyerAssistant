@@ -1,76 +1,6 @@
-import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice, VideoLanguage } from '../types';
-import { analyzePakistanLawReference, generateSmartHashtags } from './pakistanLawEngine';
-import { finalizeReelForLanguage } from './reelGenerator';
+import { AgentCharacter, HistoryRecord, SocialJob, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
 
-export const INITIAL_HISTORY: HistoryRecord[] = [
-  {
-    id: 'HIST-104',
-    title: 'Talaq-e-Tafweez: Clause 18 of Nikahnama Explained',
-    transcript: 'Talaq-e-Tafweez par aik awareness post tayyar karo Facebook aur Insta pe',
-    platform: 'both',
-    format: 'post',
-    timestamp: 'Yesterday at 5:30 PM',
-    status: 'Published',
-    engagement: '14.2K reach · 1,420 likes · 840 shares',
-    captionExcerpt: 'Clause 18 grants the wife the unconditional right to dissolve marriage without surrendering dower...',
-    likes: 1420,
-    shares: 840,
-    comments: 128,
-    views: '18.4K',
-    reach: '14.2K',
-    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
-  },
-  {
-    id: 'HIST-103',
-    title: 'Khula Execution Timelines & Family Courts Act 1964',
-    transcript: 'Khula decree ki timeline par reel banao',
-    platform: 'instagram',
-    format: 'reel',
-    timestamp: '3 days ago',
-    status: 'Published',
-    engagement: '38.5K views · 3,850 likes · 2,100 shares',
-    captionExcerpt: 'Under Section 10(4) of the Family Courts Act 1964, reconciliation failure leads to an immediate decree...',
-    likes: 3850,
-    shares: 2100,
-    comments: 342,
-    views: '42.1K',
-    reach: '38.5K',
-    postUrl: 'https://instagram.com/rana_shujaa_farooq_adv',
-  },
-  {
-    id: 'HIST-102',
-    title: 'Interim Custody & Guardian Court Evidentiary Checklist',
-    transcript: 'Child custody petition interim maintenance post for Facebook',
-    platform: 'facebook',
-    format: 'post',
-    timestamp: '5 days ago',
-    status: 'Published',
-    engagement: '9.8K reach · 980 likes · 410 shares',
-    captionExcerpt: 'Welfare of the minor remains paramount. Guardian Court guidelines for interim visitation schedules...',
-    likes: 980,
-    shares: 410,
-    comments: 72,
-    views: '11.5K',
-    reach: '9.8K',
-    postUrl: 'https://facebook.com/ranashujaafarooqadv',
-  },
-  {
-    id: 'HIST-101',
-    title: 'Maintenance Arrears: Attachment of Property Decrees',
-    transcript: 'Maintenance orders execution schedule post',
-    platform: 'both',
-    format: 'post',
-    timestamp: 'Last week',
-    status: 'Scheduled',
-    engagement: 'Scheduled for Friday 6:00 PM · Meta Graph Queue',
-    captionExcerpt: 'Execution of maintenance decrees through arrest warrants and immovable property attachment...',
-    likes: 0,
-    shares: 0,
-    comments: 0,
-    views: 'Pending',
-    reach: 'Est. 15K',
-  },
-];
+export const INITIAL_HISTORY: HistoryRecord[] = [];
 
 export const AGENT_CHARACTERS: AgentCharacter[] = [
   {
@@ -259,10 +189,7 @@ export function translateLegalCommand(text: string): { translation: string; targ
   }
 }
 
-export function parseSpokenCommand(
-  command: string,
-  video_language: VideoLanguage = 'English'
-): {
+export function parseSpokenCommand(command: string): {
   platform: PlatformChoice;
   format: FormatChoice;
   topic: string;
@@ -321,12 +248,10 @@ export function parseSpokenCommand(
     }
   }
 
-  // Conversational response from the Chief of Staff reflecting video_language
+  // Conversational response from the Chief of Staff
   const formatText = format === 'both' ? 'a post and reel' : `a ${format}`;
   const platformText = platform === 'both' ? 'Instagram and Facebook' : platform === 'instagram' ? 'Instagram' : 'Facebook';
-  const avatarReply = video_language === 'Urdu'
-    ? `Understood, Rana Sahib. Preparing ${formatText} on "${topic}" for ${platformText} with Urdu voiceover and English on-screen law presentation.`
-    : `Understood, Rana Sahib. Preparing ${formatText} on "${topic}" for ${platformText} in English. Please review and approve.`;
+  const avatarReply = `Understood, Rana Sahib. I have drafted ${formatText} on "${topic}" for ${platformText}. Please review and approve.`;
 
   return {
     platform,
@@ -341,35 +266,32 @@ export function generateMockJob(
   platform: PlatformChoice,
   format: FormatChoice,
   topic: string,
-  schedule: ScheduleChoice,
-  video_language: VideoLanguage = 'English'
+  schedule: ScheduleChoice
 ): SocialJob {
-  const langKey = video_language === 'Urdu' ? 'urdu' : 'english';
-  const lawResult = analyzePakistanLawReference(`${topic} ${transcript}`);
-  const hashtags = generateSmartHashtags(topic, langKey);
-  const lawSection = lawResult ? `\n\n📌 ${lawResult.textEn}` : '';
-
-  const initialJob: SocialJob = {
+  const isReel = format === 'reel' || format === 'both';
+  
+  return {
     id: `JOB-${Date.now().toString().slice(-4)}`,
     transcript,
     detectedTopic: topic,
-    avatarReply: video_language === 'Urdu'
-      ? `I have prepared the publication draft for "${topic}" with Urdu voiceover and English presentation. All Bar Council advertising guidelines have been strictly complied with.`
-      : `I have prepared the publication draft for "${topic}" in English. All Bar Council advertising guidelines have been strictly complied with.`,
+    avatarReply: `I have prepared the publication draft for "${topic}". All Bar Council advertising guidelines have been strictly complied with.`,
     platform,
     format,
     schedule,
     progress: 0,
     activeAgentIndex: 0,
-    video_language,
-    reelLanguage: langKey,
-    voiceoverAudioLabel: langKey === 'urdu'
-      ? 'Urdu Voiceover · Rana Shujaa Farooq Adv High Court'
-      : 'English Voiceover · Rana Shujaa Farooq Adv High Court',
-    caption: '',
-    hashtags,
-    statuteReference: lawResult ? `${lawResult.statuteName} (${lawResult.sectionNumber})` : 'Family Courts Act 1964, Section 10(4)',
-    pakistanLawReference: lawResult ? lawResult.textEn : null,
+    caption: `⚖️ Know Your Legal Rights Under Pakistani Law
+
+Under Section 10(4) of the Family Courts Act 1964, when pre-trial reconciliation fails between the parties, the learned Family Judge has a mandatory statutory obligation to pass a decree forthwith.
+
+• Reconciliation proceedings cannot be prolonged indefinitely.
+• Ancillary claims for dower, interim maintenance, and child visitation proceed independently.
+
+Rana Shujaa Farooq Adv.
+High Court Bar Association, Lahore
+📍 Chambers: 4-Turner Road, Near High Court, Lahore`,
+    hashtags: ['#FamilyLawPakistan', '#LahoreHighCourt', '#KhulaLaw', '#LegalRightsPK', '#RanaShujaaFarooqAdv'],
+    statuteReference: 'Family Courts Act 1964, Section 10(4)',
     previewGraphic: {
       title: topic,
       subtitle: 'Statutory Procedure & Rights Under Law',
@@ -378,10 +300,8 @@ export function generateMockJob(
         'Independent preservation of maintenance claims',
         'Certified compliance with Punjab Family Rules',
       ],
-      courtCitation: lawResult?.courtCitation || 'PLD 2021 SC 429 · Lahore High Court',
+      courtCitation: 'PLD 2021 SC 429 · Lahore High Court',
       barRegPassed: true,
     },
   };
-
-  return finalizeReelForLanguage(initialJob, langKey);
 }

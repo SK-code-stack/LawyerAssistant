@@ -55,10 +55,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Calculate totals
+  // Calculate totals from real records
   const totalLikes = records.reduce((sum, r) => sum + (r.likes || 0), 0);
   const totalShares = records.reduce((sum, r) => sum + (r.shares || 0), 0);
   const totalComments = records.reduce((sum, r) => sum + (r.comments || 0), 0);
+  const totalReachNum = records.reduce((sum, r) => {
+    const raw = String(r.reach || '0').replace(/,/g, '').trim().toUpperCase();
+    if (raw.endsWith('K')) return sum + (parseFloat(raw) || 0) * 1000;
+    if (raw.endsWith('M')) return sum + (parseFloat(raw) || 0) * 1000000;
+    return sum + (parseInt(raw, 10) || 0);
+  }, 0);
+  const totalReachDisplay =
+    totalReachNum >= 1000
+      ? `${(totalReachNum / 1000).toFixed(1).replace(/\.0$/, '')}K`
+      : totalReachNum.toLocaleString();
 
   return (
     <AnimatePresence>
@@ -116,7 +126,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               </div>
               <div className="grid grid-cols-4 gap-2 text-center">
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">62.5K</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalReachDisplay}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Eye className="w-2.5 h-2.5 text-[#3FB68B]" />
                     <span>Reach</span>
@@ -200,6 +210,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
                               item.status === 'Published'
                                 ? 'bg-[#3FB68B]/15 text-[#3FB68B] border border-[#3FB68B]/30'
+                                : item.status === 'Pending'
+                                ? 'bg-[#E0A93B]/15 text-[#E0A93B] border border-[#E0A93B]/40'
                                 : 'bg-[#C8A24A]/15 text-[#C8A24A] border border-[#C8A24A]/30'
                             }`}
                           >
@@ -214,18 +226,56 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         </h4>
                       </div>
 
-                      {/* Platform Badges */}
-                      <div className="flex items-center space-x-1 shrink-0">
-                        {(item.platform === 'instagram' || item.platform === 'both') && (
-                          <span className="p-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20" title="Instagram">
-                            <InstagramIcon className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                        {(item.platform === 'facebook' || item.platform === 'both') && (
-                          <span className="p-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20" title="Facebook">
-                            <FacebookIcon className="w-3.5 h-3.5" />
-                          </span>
-                        )}
+                      {/* Platform Badges (Clickable links to exact published Reels/Posts) */}
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        {(item.platform === 'instagram' || item.platform === 'both') && (() => {
+                          const igHref = item.instagramUrl || (item.postUrl && item.postUrl.includes('instagram.com') ? item.postUrl : null);
+                          const igTitle = item.format === 'post' ? 'View Post on Instagram' : 'Watch Reel on Instagram';
+                          return igHref ? (
+                            <a
+                              href={igHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              title={igTitle}
+                              aria-label={igTitle}
+                              className="p-1.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 hover:border-rose-400/70 transition-colors"
+                            >
+                              <InstagramIcon className="w-3.5 h-3.5" />
+                            </a>
+                          ) : (
+                            <span
+                              title="Instagram (Not published yet)"
+                              className="p-1.5 rounded bg-rose-500/5 text-rose-400/50 border border-rose-500/15"
+                            >
+                              <InstagramIcon className="w-3.5 h-3.5" />
+                            </span>
+                          );
+                        })()}
+                        {(item.platform === 'facebook' || item.platform === 'both') && (() => {
+                          const fbHref = item.facebookUrl || (item.postUrl && item.postUrl.includes('facebook.com') ? item.postUrl : null);
+                          const fbTitle = item.format === 'post' ? 'View Post on Facebook' : 'Watch Reel on Facebook';
+                          return fbHref ? (
+                            <a
+                              href={fbHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              title={fbTitle}
+                              aria-label={fbTitle}
+                              className="p-1.5 rounded bg-blue-500/15 hover:bg-blue-500/30 text-blue-400 border border-blue-500/30 hover:border-blue-400/70 transition-colors"
+                            >
+                              <FacebookIcon className="w-3.5 h-3.5" />
+                            </a>
+                          ) : (
+                            <span
+                              title="Facebook (Not published yet)"
+                              className="p-1.5 rounded bg-blue-500/5 text-blue-400/50 border border-blue-500/15"
+                            >
+                              <FacebookIcon className="w-3.5 h-3.5" />
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -234,10 +284,43 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       &ldquo;{item.transcript}&rdquo;
                     </div>
 
-                    {/* Caption Preview */}
-                    <p className="text-xs text-[#9AA4B8] line-clamp-2">
-                      {item.captionExcerpt}
+                    {/* Caption / Pending Post Data Preview */}
+                    <p className="text-xs text-[#9AA4B8] line-clamp-3 whitespace-pre-wrap">
+                      {item.status === 'Pending' && item.caption ? item.caption : item.captionExcerpt}
                     </p>
+
+                    {item.status === 'Pending' && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-[#E0A93B]/10 border border-[#E0A93B]/30 text-[11px] text-[#E0A93B] flex items-center justify-between">
+                        <span>Pending Future Post</span>
+                        <span className="font-semibold">{item.scheduledFor || item.timestamp}</span>
+                      </div>
+                    )}
+
+                    {/* Reel Video Preview (Available for 3 days after publish) */}
+                    {item.mediaType === 'video' && item.mediaUrl && (
+                      <div className="rounded-lg overflow-hidden border border-white/[0.08] bg-[#050811]">
+                        <video
+                          src={item.mediaUrl}
+                          controls
+                          preload="metadata"
+                          className="w-full max-h-56 object-contain bg-black"
+                        />
+                        {item.mediaExpiresAt && (
+                          <div className="px-2.5 py-1 text-[10px] text-[#DFBE6E] bg-[#0A1020] border-t border-white/[0.06] flex items-center justify-between">
+                            <span>Reel Video Available</span>
+                            <span>Auto-removes {item.mediaExpiresAt}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Archived Notice after 3-day Supabase cleanup */}
+                    {item.mediaType === 'video' && item.mediaExpired && !item.mediaUrl && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-[#0A1020]/70 border border-white/[0.06] text-[10px] text-[#9AA4B8] flex items-center justify-between">
+                        <span>Video removed from cloud after 3 days</span>
+                        <span className="text-[#3FB68B] font-medium">Post &amp; Stats Preserved</span>
+                      </div>
+                    )}
 
                     {/* Engagement / Likes / Shares / Comments Cards */}
                     {item.status === 'Published' && (
