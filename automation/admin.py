@@ -25,7 +25,8 @@ class GlobalRateLimitConfigAdmin(admin.ModelAdmin):
             'description': 'Configure the maximum number of AI generations permitted per day to control Gemini Veo and Imagen API costs.',
             'fields': (
                 ('daily_video_limit', 'daily_post_limit'),
-                'max_video_duration',
+                ('max_video_duration', 'video_resolution'),
+                'outro_adds_extra_duration',
                 'allow_parallel_jobs',
                 'timezone_name',
             )

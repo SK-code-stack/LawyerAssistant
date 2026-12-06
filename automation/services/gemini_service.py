@@ -378,13 +378,23 @@ Requirements:
         if not client:
             return None, None
 
-        refined_prompt = cls.refine_video_prompt(topic=topic, user_command=user_command, duration=duration)
+        safe_duration = max(5, min(int(duration or 10), 90))
+        config = GlobalRateLimitConfig.get_config()
+        resolution = config.video_resolution if config.video_resolution in ('360p', '720p') else '720p'
+
+        refined_prompt = cls.refine_video_prompt(topic=topic, user_command=user_command, duration=safe_duration)
         try:
+            from google.genai import interactions
             interaction = client.interactions.create(
                 model="gemini-omni-1.1-flash",
                 input=refined_prompt,
                 background=True,
                 api_version="v1beta",
+                response_format=interactions.VideoResponseFormat(
+                    aspect_ratio="9:16",
+                    duration=f"{safe_duration}s",
+                    resolution=resolution,
+                ),
             )
             return interaction.id, None
         except Exception as e:

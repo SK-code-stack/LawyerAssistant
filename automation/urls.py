@@ -9,6 +9,7 @@ from automation.views import (
     OutroCardSettingsView,
     MetaCredentialsSettingsView,
     SchedulePendingJobView,
+    VideoQualitySettingsView,
 )
 
 urlpatterns = [
@@ -21,5 +22,6 @@ urlpatterns = [
     path('quota/', QuotaStatusView.as_view(), name='quota_status'),
     path('settings/outro-card/', OutroCardSettingsView.as_view(), name='outro_card_settings'),
     path('settings/meta/', MetaCredentialsSettingsView.as_view(), name='meta_credentials_settings'),
+    path('settings/video-quality/', VideoQualitySettingsView.as_view(), name='video_quality_settings'),
 ]
 

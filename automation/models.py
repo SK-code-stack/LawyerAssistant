@@ -22,6 +22,16 @@ class GlobalRateLimitConfig(models.Model):
         default=90,
         help_text="Maximum allowed video duration in seconds for security and cost control (Default: 90s, Min: 10s)"
     )
+    video_resolution = models.CharField(
+        max_length=10,
+        choices=[('360p', '360p (Low Cost / Fast)'), ('720p', '720p (Standard HD)')],
+        default='720p',
+        help_text="Video generation resolution for Gemini Omni Flash (360p or 720p)"
+    )
+    outro_adds_extra_duration = models.BooleanField(
+        default=True,
+        help_text="Checked (10+3s): adds 3s outro on top of selected duration (10s AI + 3s card = 13s). Unchecked (7+3s): includes 3s outro inside selected duration (7s AI + 3s card = 10s)."
+    )
     allow_parallel_jobs = models.BooleanField(
         default=False,
         help_text="If False, prevents starting a new generation while another is PROCESSING"
@@ -220,13 +230,7 @@ class SocialJob(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.job_code:
-            for _ in range(5):
-                candidate = f"JOB-{uuid.uuid4().hex[:6].upper()}"
-                if not SocialJob.objects.filter(job_code=candidate).exists():
-                    self.job_code = candidate
-                    break
-            else:
-                self.job_code = f"JOB-{uuid.uuid4().hex[:10].upper()}"
+            self.job_code = f"JOB-{uuid.uuid4().hex[:6].upper()}"
         super().save(*args, **kwargs)
 
 

@@ -1,11 +1,9 @@
 import os
-import re
 import uuid
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -108,85 +106,47 @@ class ApproveJobView(APIView):
     Triggers the AI Generation pipeline.
     """
     def post(self, request, job_identifier):
-        valid_platforms = {c[0] for c in SocialJob.PLATFORM_CHOICES}
-        valid_formats = {c[0] for c in SocialJob.FORMAT_CHOICES}
-        valid_schedules = {c[0] for c in SocialJob.SCHEDULE_CHOICES}
-
-        req_platform = request.data.get('platform')
-        req_format = request.data.get('format')
-        req_schedule = request.data.get('schedule')
-
-        if req_platform is not None and req_platform not in valid_platforms:
-            return Response({"error": f"Invalid platform '{req_platform}'."}, status=status.HTTP_400_BAD_REQUEST)
-        if req_format is not None and req_format not in valid_formats:
-            return Response({"error": f"Invalid format '{req_format}'."}, status=status.HTTP_400_BAD_REQUEST)
-        if req_schedule is not None and req_schedule not in valid_schedules:
-            return Response({"error": f"Invalid schedule '{req_schedule}'."}, status=status.HTTP_400_BAD_REQUEST)
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
 
         client_ip = get_client_ip(request)
+
+        # Update job with approved values if provided
+        job.detected_topic = request.data.get('topic', job.detected_topic)
+        job.platform = request.data.get('platform', job.platform)
+        job.format = request.data.get('format', job.format)
+        job.schedule = request.data.get('schedule', job.schedule)
+        job.scheduled_time_text = request.data.get('customTime', job.scheduled_time_text)
+
+        # Enforce video duration bounds (min 10s, max 90s for cost management and security)
         config = GlobalRateLimitConfig.get_config()
+        raw_duration = request.data.get('duration', job.video_duration or 10)
+        try:
+            parsed_duration = int(raw_duration)
+        except (ValueError, TypeError):
+            parsed_duration = 10
+        max_duration = getattr(config, 'max_video_duration', 90) or 90
+        job.video_duration = max(10, min(parsed_duration, max_duration))
 
-        with transaction.atomic():
-            job = get_job_by_identifier(job_identifier)
-            if not job:
-                return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
-            job = SocialJob.objects.select_for_update().get(pk=job.pk)
+        # Check rate limits again upon confirmation
+        allowed, reason, usage_info = QuotaService.check_daily_limits(
+            requested_format=job.format,
+            client_ip=client_ip
+        )
+        if not allowed:
+            return Response({
+                "code": "DAILY_QUOTA_EXCEEDED",
+                "message": reason,
+                "usage_info": usage_info,
+            }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-            if job.status not in ('draft', 'failed', 'pending'):
-                return Response({
-                    "code": "INVALID_JOB_STATE",
-                    "message": f"Job '{job.job_code}' cannot be approved from status '{job.status}'.",
-                    "job": SocialJobSerializer(job).data,
-                }, status=status.HTTP_409_CONFLICT)
-
-            active_job = QuotaService.check_active_generation(client_ip=client_ip)
-            if active_job and active_job.pk != job.pk:
-                return Response({
-                    "code": "GENERATION_IN_PROGRESS",
-                    "message": (
-                        f"You already have a {active_job.get_format_display()} generation in progress "
-                        f"('{active_job.detected_topic}') which will be ready shortly. Please wait."
-                    ),
-                    "active_job": SocialJobSerializer(active_job).data,
-                }, status=status.HTTP_409_CONFLICT)
-
-            # Update job with approved values if provided
-            job.detected_topic = request.data.get('topic', job.detected_topic)
-            if req_platform is not None:
-                job.platform = req_platform
-            if req_format is not None:
-                job.format = req_format
-            if req_schedule is not None:
-                job.schedule = req_schedule
-            job.scheduled_time_text = request.data.get('customTime', job.scheduled_time_text)
-
-            # Enforce video duration bounds (min 10s, max 90s for cost management and security)
-            raw_duration = request.data.get('duration', job.video_duration or 10)
-            try:
-                parsed_duration = int(raw_duration)
-            except (ValueError, TypeError):
-                parsed_duration = 10
-            max_duration = getattr(config, 'max_video_duration', 90) or 90
-            job.video_duration = max(10, min(parsed_duration, max_duration))
-
-            # Check rate limits again upon confirmation
-            allowed, reason, usage_info = QuotaService.check_daily_limits(
-                requested_format=job.format,
-                client_ip=client_ip
-            )
-            if not allowed:
-                return Response({
-                    "code": "DAILY_QUOTA_EXCEEDED",
-                    "message": reason,
-                    "usage_info": usage_info,
-                }, status=status.HTTP_429_TOO_MANY_REQUESTS)
-
-            # Transition job state to processing
-            job.status = 'processing'
-            job.progress = 18
-            job.active_agent = 'researcher'
-            job.status_message = 'Researcher Hamza is verifying statutory references...'
-            job.save()
+        # Transition job state to processing
+        job.status = 'processing'
+        job.progress = 18
+        job.active_agent = 'researcher'
+        job.status_message = 'Researcher Hamza is verifying statutory references...'
+        job.save()
 
         # Step 1: Copywriter & Compliance Generation (Gemini Flash)
         legal_data = GeminiService.generate_legal_content(
@@ -218,8 +178,13 @@ class ApproveJobView(APIView):
         elif job.format in ['reel', 'both']:
             job.media_type = 'video'
             job.active_agent = 'video_editor'
-            ai_duration = job.video_duration or 10
-            total_duration = ai_duration + 3
+            selected_dur = job.video_duration or 10
+            if getattr(config, 'outro_adds_extra_duration', True):
+                ai_duration = selected_dur
+                total_duration = selected_dur + 3
+            else:
+                total_duration = selected_dur
+                ai_duration = max(5, selected_dur - 3)
             job.status_message = f'Cutting {total_duration}-second reel ({ai_duration}s AI scene + 3s Chambers outro)...'
 
             # Start async Gemini Omni 1.1 Flash video generation with Gemini-refined prompt
@@ -262,9 +227,15 @@ class JobStatusView(APIView):
         if job.status == 'processing' and job.operation_id:
             is_done, video_bytes = GeminiService.check_veo_operation_status(job.operation_id)
             if is_done and video_bytes:
-                # Video generated! Stitch with extra 3s Chambers Outro Bumper Card
-                ai_duration = job.video_duration or 10
-                total_duration = ai_duration + 3
+                # Video generated! Stitch with 3s Chambers Outro Bumper Card
+                config = GlobalRateLimitConfig.get_config()
+                selected_dur = job.video_duration or 10
+                if getattr(config, 'outro_adds_extra_duration', True):
+                    ai_duration = selected_dur
+                    total_duration = selected_dur + 3
+                else:
+                    total_duration = selected_dur
+                    ai_duration = max(5, selected_dur - 3)
                 master_bytes, outro_url = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
                 from automation.services.storage_service import StorageService
                 media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
@@ -304,30 +275,15 @@ class PublishJobView(APIView):
     Publishes to Facebook Page and Instagram via Meta Graph API.
     """
     def post(self, request, job_identifier):
-        with transaction.atomic():
-            job = get_job_by_identifier(job_identifier)
-            if not job:
-                return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
-            job = SocialJob.objects.select_for_update().get(pk=job.pk)
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
 
-            if job.status == 'published':
-                return Response({
-                    "code": "ALREADY_PUBLISHED",
-                    "error": "This job has already been published.",
-                    "job": SocialJobSerializer(job).data,
-                }, status=status.HTTP_409_CONFLICT)
-
-            if job.status != 'completed':
-                return Response({
-                    "code": "INVALID_JOB_STATE",
-                    "error": f"Job cannot be published from status '{job.status}'. Complete generation first.",
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-            # Allow advocate to supply updated caption from Preview modal
-            new_caption = request.data.get('caption')
-            if new_caption:
-                job.caption = new_caption
-                job.save(update_fields=['caption', 'updated_at'])
+        # Allow advocate to supply updated caption from Preview modal
+        new_caption = request.data.get('caption')
+        if new_caption:
+            job.caption = new_caption
+            job.save()
 
         pub_result = MetaService.publish_job(job)
         serializer = SocialJobSerializer(job)
@@ -453,7 +409,6 @@ class OutroCardSettingsView(APIView):
             uploaded_file.seek(0)
             raw_bytes = uploaded_file.read()
             img = Image.open(io.BytesIO(raw_bytes))
-            img_format = (img.format or '').upper()
             img.verify()
         except Exception:
             return Response(
@@ -461,20 +416,8 @@ class OutroCardSettingsView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        format_to_mime = {
-            'PNG': 'image/png',
-            'JPEG': 'image/jpeg',
-            'WEBP': 'image/webp',
-        }
-        if img_format not in format_to_mime:
-            return Response(
-                {"error": "Unsupported image format. Please upload a PNG, JPG, or WEBP image."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        raw_name = os.path.basename(uploaded_file.name or 'outro_card.png')
-        safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', raw_name) or 'outro_card.png'
-        mime = format_to_mime[img_format]
+        safe_name = os.path.basename(uploaded_file.name or 'outro_card.png')
+        mime = content_type if content_type in ('image/png', 'image/jpeg', 'image/jpg', 'image/webp') else 'image/png'
         url = StorageService.upload_file(raw_bytes, f"pc_{safe_name}", content_type=mime)
 
         config = GlobalRateLimitConfig.get_config()
@@ -595,12 +538,6 @@ class SchedulePendingJobView(APIView):
         parsed_intent = GeminiService.parse_command(command_text)
         platform = request.data.get('platform') or parsed_intent.get('platform', 'both')
         format_choice = request.data.get('format') or parsed_intent.get('format', 'reel')
-        valid_platforms = {c[0] for c in SocialJob.PLATFORM_CHOICES}
-        valid_formats = {c[0] for c in SocialJob.FORMAT_CHOICES}
-        if platform not in valid_platforms:
-            return Response({"error": f"Invalid platform '{platform}'."}, status=status.HTTP_400_BAD_REQUEST)
-        if format_choice not in valid_formats:
-            return Response({"error": f"Invalid format '{format_choice}'."}, status=status.HTTP_400_BAD_REQUEST)
         topic = request.data.get('topic') or parsed_intent.get('topic', 'Legal Awareness Advisory')
         statute = parsed_intent.get('statute_reference', '') or 'Family Courts Act 1964'
 
@@ -644,3 +581,30 @@ class SchedulePendingJobView(APIView):
         )
 
         return Response(SocialJobSerializer(job).data, status=status.HTTP_201_CREATED)
+
+
+class VideoQualitySettingsView(APIView):
+    """
+    GET /api/settings/video-quality/ -> returns current video_resolution ('360p' or '720p')
+    POST /api/settings/video-quality/ -> updates video_resolution for all future videos
+    """
+    def get(self, request):
+        config = GlobalRateLimitConfig.get_config()
+        return Response({
+            "video_resolution": config.video_resolution or '720p',
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        res = str(request.data.get('video_resolution') or '').strip().lower()
+        if res not in ('360p', '720p'):
+            return Response(
+                {"error": "Unsupported resolution. Please choose '360p' or '720p'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        config = GlobalRateLimitConfig.get_config()
+        config.video_resolution = res
+        config.save(update_fields=['video_resolution', 'updated_at'])
+        return Response({
+            "success": True,
+            "video_resolution": config.video_resolution,
+        }, status=status.HTTP_200_OK)

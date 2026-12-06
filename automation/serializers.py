@@ -184,6 +184,8 @@ class QuotaConfigSerializer(serializers.ModelSerializer):
             'daily_video_limit',
             'daily_post_limit',
             'max_video_duration',
+            'video_resolution',
+            'outro_adds_extra_duration',
             'allow_parallel_jobs',
             'timezone_name',
             'advocate_name',

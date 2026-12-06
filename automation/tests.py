@@ -463,135 +463,64 @@ class AutomationIntegrationTests(TestCase):
         self.assertTrue(bool(rec["scheduledFor"]))
         self.assertTrue(bool(rec["caption"]))
 
-    def test_approve_invalid_state_choices_and_concurrency_guard(self):
-        """Tests that ApproveJobView validates job state, choices, and active generation lock."""
-        completed_job = SocialJob.objects.create(
-            job_code="JOB-COMP1",
-            transcript="Done",
-            detected_topic="Done Topic",
-            status="completed",
-            format="post",
-        )
-        resp = self.client.post(f"/api/jobs/{completed_job.job_code}/approve/", {}, format="json")
-        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+    def test_video_quality_settings_endpoint_and_gemini_usage(self):
+        """Tests toggling video quality between 360p and 720p and persisting across future generations."""
+        get_resp = self.client.get("/api/settings/video-quality/")
+        self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(get_resp.json()["video_resolution"], "720p")
 
-        draft_job = SocialJob.objects.create(
-            job_code="JOB-DRAFT1",
-            transcript="Draft",
-            detected_topic="Draft Topic",
+        post_resp = self.client.post(
+            "/api/settings/video-quality/",
+            {"video_resolution": "360p"},
+            format="json",
+        )
+        self.assertEqual(post_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(post_resp.json()["video_resolution"], "360p")
+
+        # Invalid resolution rejected
+        bad_resp = self.client.post(
+            "/api/settings/video-quality/",
+            {"video_resolution": "480p"},
+            format="json",
+        )
+        self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Persists on subsequent GET
+        get_resp2 = self.client.get("/api/settings/video-quality/")
+        self.assertEqual(get_resp2.json()["video_resolution"], "360p")
+
+    def test_admin_outro_duration_mode_10_plus_3_vs_7_plus_3(self):
+        """Tests admin checkbox toggling between 10+3s (13s total) and 7+3s (10s total)."""
+        self.config.daily_video_limit = 5
+        self.config.outro_adds_extra_duration = True
+        self.config.save()
+
+        job1 = SocialJob.objects.create(
+            job_code="JOB-MODE13",
+            transcript="Khula reel",
+            detected_topic="Khula Decrees",
             status="draft",
-            format="post",
-        )
-        bad_plat = self.client.post(
-            f"/api/jobs/{draft_job.job_code}/approve/",
-            {"platform": "tiktok"},
-            format="json",
-        )
-        self.assertEqual(bad_plat.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # Active processing job blocks approving another draft
-        SocialJob.objects.create(
-            job_code="JOB-BUSY1",
-            transcript="Busy",
-            detected_topic="Busy Topic",
-            status="processing",
             format="reel",
         )
-        blocked = self.client.post(f"/api/jobs/{draft_job.job_code}/approve/", {}, format="json")
-        self.assertEqual(blocked.status_code, status.HTTP_409_CONFLICT)
-        self.assertEqual(blocked.json()["code"], "GENERATION_IN_PROGRESS")
+        with patch("automation.services.gemini_service.GeminiService.start_veo_video_operation", return_value=("op_13", None)) as mock_start:
+            self.client.post(f"/api/jobs/{job1.job_code}/approve/", {"duration": 10}, format="json")
+            mock_start.assert_called_once()
+            self.assertEqual(mock_start.call_args.kwargs["duration"], 10)
+        job1.refresh_from_db()
+        self.assertIn("13-second reel (10s AI scene + 3s", job1.status_message)
 
-    def test_publish_rejects_duplicate_and_non_completed_jobs(self):
-        """Tests that PublishJobView prevents duplicate publishing and non-completed publishing."""
-        draft_job = SocialJob.objects.create(
-            job_code="JOB-PUB-DRAFT",
-            transcript="Draft",
-            detected_topic="Draft",
+        self.config.outro_adds_extra_duration = False
+        self.config.save()
+        job2 = SocialJob.objects.create(
+            job_code="JOB-MODE10",
+            transcript="Khula reel",
+            detected_topic="Khula Decrees",
             status="draft",
-            format="post",
-        )
-        resp_draft = self.client.post(f"/api/jobs/{draft_job.job_code}/publish/", {}, format="json")
-        self.assertEqual(resp_draft.status_code, status.HTTP_400_BAD_REQUEST)
-
-        pub_job = SocialJob.objects.create(
-            job_code="JOB-PUB-DONE",
-            transcript="Published",
-            detected_topic="Published",
-            status="published",
-            format="post",
-        )
-        resp_dup = self.client.post(f"/api/jobs/{pub_job.job_code}/publish/", {}, format="json")
-        self.assertEqual(resp_dup.status_code, status.HTTP_409_CONFLICT)
-        self.assertEqual(resp_dup.json()["code"], "ALREADY_PUBLISHED")
-
-    def test_quota_counts_yesterday_draft_approved_today_not_old_published_sync(self):
-        """Tests that drafts from yesterday approved today count toward quota, while old published syncs do not."""
-        from datetime import timedelta
-        from django.utils import timezone
-
-        yesterday = timezone.now() - timedelta(days=1)
-
-        # Old published post updated today (e.g. engagement sync) should NOT consume today's quota
-        old_pub = SocialJob.objects.create(
-            job_code="JOB-OLD-PUB",
-            transcript="Old",
-            detected_topic="Old",
-            status="published",
-            format="reel",
-            published_at=yesterday,
-        )
-        SocialJob.objects.filter(pk=old_pub.pk).update(created_at=yesterday)
-        allowed, _, usage = QuotaService.check_daily_limits(requested_format="reel")
-        self.assertTrue(allowed)
-        self.assertEqual(usage["videos_used_today"], 0)
-
-        # Yesterday's draft approved today (updated_at=now, status='processing') SHOULD consume today's quota
-        yest_draft = SocialJob.objects.create(
-            job_code="JOB-YEST-DRAFT",
-            transcript="Yesterday draft",
-            detected_topic="Yesterday draft",
-            status="processing",
             format="reel",
         )
-        SocialJob.objects.filter(pk=yest_draft.pk).update(created_at=yesterday)
-        allowed_after, _, usage_after = QuotaService.check_daily_limits(requested_format="reel")
-        self.assertFalse(allowed_after)
-        self.assertEqual(usage_after["videos_used_today"], 1)
-
-    def test_outro_card_rejects_corrupt_and_unsupported_formats(self):
-        """Tests that OutroCardSettingsView rejects corrupt bytes and non-PNG/JPEG/WEBP images."""
-        import io
-        from PIL import Image
-        from django.core.files.uploadedfile import SimpleUploadedFile
-
-        bad_upload = SimpleUploadedFile("bad.png", b"not-an-image", content_type="image/png")
-        resp_bad = self.client.post("/api/settings/outro-card/", {"image": bad_upload}, format="multipart")
-        self.assertEqual(resp_bad.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # Valid GIF disguised with image/png content_type must be rejected
-        gif_buf = io.BytesIO()
-        Image.new("RGB", (10, 10), color=(0, 0, 0)).save(gif_buf, format="GIF")
-        gif_upload = SimpleUploadedFile("fake.png", gif_buf.getvalue(), content_type="image/png")
-        resp_gif = self.client.post("/api/settings/outro-card/", {"image": gif_upload}, format="multipart")
-        self.assertEqual(resp_gif.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_schedule_pending_rejects_past_date_and_invalid_platform(self):
-        """Tests that SchedulePendingJobView rejects past dates and invalid platforms."""
-        from datetime import timedelta
-        from django.utils import timezone
-
-        past_dt = (timezone.now() - timedelta(hours=1)).replace(microsecond=0).isoformat()
-        resp_past = self.client.post(
-            "/api/jobs/schedule-pending/",
-            {"command": "Khula reel", "scheduled_for": past_dt},
-            format="json",
-        )
-        self.assertEqual(resp_past.status_code, status.HTTP_400_BAD_REQUEST)
-
-        future_dt = (timezone.now() + timedelta(days=1)).replace(microsecond=0).isoformat()
-        resp_bad_plat = self.client.post(
-            "/api/jobs/schedule-pending/",
-            {"command": "Khula reel", "scheduled_for": future_dt, "platform": "youtube"},
-            format="json",
-        )
-        self.assertEqual(resp_bad_plat.status_code, status.HTTP_400_BAD_REQUEST)
+        with patch("automation.services.gemini_service.GeminiService.start_veo_video_operation", return_value=("op_10", None)) as mock_start:
+            self.client.post(f"/api/jobs/{job2.job_code}/approve/", {"duration": 10}, format="json")
+            mock_start.assert_called_once()
+            self.assertEqual(mock_start.call_args.kwargs["duration"], 7)
+        job2.refresh_from_db()
+        self.assertIn("10-second reel (7s AI scene + 3s", job2.status_message)

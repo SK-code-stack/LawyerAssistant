@@ -53,24 +53,11 @@ class QuotaService:
         config = GlobalRateLimitConfig.get_config()
         start_of_day, end_of_day = cls.get_today_range()
 
-        # Query jobs counted toward today's quota:
-        # - queued/processing/completed jobs created or updated today (covers drafts created earlier and approved today)
-        # - published jobs published today (or created today if published_at is unset), so engagement syncs on older posts don't consume today's quota
+        # Query jobs created or published today that are processing, completed, or published
         today_jobs = SocialJob.objects.filter(
-            (
-                Q(status__in=['queued', 'processing', 'completed'])
-                & (
-                    Q(created_at__gte=start_of_day, created_at__lte=end_of_day)
-                    | Q(updated_at__gte=start_of_day, updated_at__lte=end_of_day)
-                )
-            )
-            | (
-                Q(status='published')
-                & (
-                    Q(published_at__gte=start_of_day, published_at__lte=end_of_day)
-                    | Q(published_at__isnull=True, created_at__gte=start_of_day, created_at__lte=end_of_day)
-                )
-            )
+            Q(created_at__gte=start_of_day, created_at__lte=end_of_day)
+            | Q(published_at__gte=start_of_day, published_at__lte=end_of_day),
+            status__in=['processing', 'completed', 'published'],
         ).distinct()
 
         videos_today = today_jobs.filter(format__in=['reel', 'both']).count()
