@@ -10,6 +10,7 @@ interface ConfirmationCardProps {
   initialFormat: FormatChoice;
   initialDuration?: number;
   initialSchedule: ScheduleChoice;
+  outroAddsExtra?: boolean;
   isMuted?: boolean;
   onToggleMute?: () => void;
   onApprove: (data: {
@@ -31,6 +32,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialFormat,
   initialDuration = 10,
   initialSchedule,
+  outroAddsExtra = true,
   isMuted = false,
   onToggleMute,
   onApprove,
@@ -187,7 +189,9 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                   <span className="text-[#DFBE6E] font-bold text-sm">{duration}s</span>
                 </label>
                 <span className="text-[10px] text-[#3FB68B] font-medium bg-[#3FB68B]/10 px-2 py-0.5 rounded border border-[#3FB68B]/20">
-                  {duration}s AI + 3s Card = {duration + 3}s Total
+                  {outroAddsExtra
+                    ? `${duration}s AI + 3s Card = ${duration + 3}s Total`
+                    : `${Math.max(5, duration - 3)}s AI + 3s Card = ${duration}s Total`}
                 </span>
               </div>
 
@@ -204,7 +208,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                         : 'text-[#9AA4B8] hover:text-[#F3EEE3] bg-white/[0.02] border border-transparent'
                     }`}
                   >
-                    {sec === 10 ? '10s (+3s)' : sec === 90 ? '90s (Max)' : `${sec}s`}
+                    {sec === 10 ? (outroAddsExtra ? '10s (+3s)' : '10s (7+3)') : sec === 90 ? '90s (Max)' : `${sec}s`}
                   </button>
                 ))}
               </div>
@@ -221,9 +225,9 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                   className="w-full h-1.5 bg-[#16223A] rounded-lg appearance-none cursor-pointer accent-[#C8A24A]"
                 />
                 <div className="flex justify-between text-[10px] text-[#9AA4B8]">
-                  <span>Min: 10s (13s w/ Card)</span>
-                  <span className="text-[#C8A24A]">+{3}s Outro Card Auto-Added</span>
-                  <span>Max: 90s (93s w/ Card)</span>
+                  <span>{outroAddsExtra ? 'Min: 10s (13s w/ Card)' : 'Min: 10s (7+3s)'}</span>
+                  <span className="text-[#C8A24A]">{outroAddsExtra ? '+3s Outro Card Auto-Added' : 'Includes 3s Outro Card'}</span>
+                  <span>{outroAddsExtra ? 'Max: 90s (93s w/ Card)' : 'Max: 90s Total'}</span>
                 </div>
               </div>
             </div>

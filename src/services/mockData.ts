@@ -189,7 +189,7 @@ export function translateLegalCommand(text: string): { translation: string; targ
   }
 }
 
-export function parseSpokenCommand(command: string): {
+export function parseSpokenCommand(command: string, _video_language?: string): {
   platform: PlatformChoice;
   format: FormatChoice;
   topic: string;
@@ -266,7 +266,8 @@ export function generateMockJob(
   platform: PlatformChoice,
   format: FormatChoice,
   topic: string,
-  schedule: ScheduleChoice
+  schedule: ScheduleChoice,
+  video_language?: string
 ): SocialJob {
   const isReel = format === 'reel' || format === 'both';
   
@@ -278,6 +279,7 @@ export function generateMockJob(
     platform,
     format,
     schedule,
+    video_language,
     progress: 0,
     activeAgentIndex: 0,
     caption: `⚖️ Know Your Legal Rights Under Pakistani Law
