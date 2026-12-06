@@ -29,10 +29,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
 
-  // Video Quality State ('360p' | '720p')
-  const [videoQuality, setVideoQuality] = useState<'360p' | '720p'>('720p');
-  const [isSavingQuality, setIsSavingQuality] = useState<boolean>(false);
-
   // Meta Credentials State
   const [metaPageId, setMetaPageId] = useState<string>('');
   const [metaIgId, setMetaIgId] = useState<string>('');
@@ -54,8 +50,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setShowToken(false);
     setIsLoading(true);
 
-    Promise.all([api.getOutroCard(), api.getMetaSettings(), api.getVideoQuality()])
-      .then(([outroData, metaData, qualityData]) => {
+    Promise.all([api.getOutroCard(), api.getMetaSettings()])
+      .then(([outroData, metaData]) => {
         if (outroData?.active_outro_card_url) {
           setActiveCardUrl(outroData.active_outro_card_url);
         }
@@ -64,9 +60,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           setMetaIgId(metaData.meta_instagram_account_id || '');
           setHasToken(Boolean(metaData.has_access_token));
           setMaskedToken(metaData.access_token_masked || '');
-        }
-        if (qualityData?.video_resolution === '360p' || qualityData?.video_resolution === '720p') {
-          setVideoQuality(qualityData.video_resolution);
         }
       })
       .finally(() => setIsLoading(false));
@@ -139,27 +132,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       });
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleChangeQuality = async (nextQuality: '360p' | '720p') => {
-    if (nextQuality === videoQuality || isSavingQuality) return;
-    setIsSavingQuality(true);
-    setStatusMsg(null);
-    try {
-      const res = await api.saveVideoQuality(nextQuality);
-      setVideoQuality(res.video_resolution);
-      setStatusMsg({
-        type: 'success',
-        text: `Video quality set to ${res.video_resolution}. All future videos will use ${res.video_resolution} until changed.`,
-      });
-    } catch (err: any) {
-      setStatusMsg({
-        type: 'error',
-        text: err?.message || 'Failed to update video quality.',
-      });
-    } finally {
-      setIsSavingQuality(false);
     }
   };
 
@@ -284,46 +256,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               {activeTab === 'outro' ? (
                 <>
                   <div className="p-5 space-y-4 max-h-[68vh] overflow-y-auto">
-                    {/* Video Quality Selector (360p vs 720p) */}
-                    <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs uppercase tracking-wider font-semibold text-[#DFBE6E]">
-                          AI Video Quality
-                        </span>
-                        <span className="text-[11px] text-[#3FB68B] font-semibold">
-                          Active: {videoQuality}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {(
-                          [
-                            { id: '360p', title: '360p', sub: 'Low Cost  ' },
-                            { id: '720p', title: '720p', sub: 'Standard Cost' },
-                          ] as const
-                        ).map((opt) => {
-                          const isSelected = videoQuality === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={isSavingQuality}
-                              onClick={() => handleChangeQuality(opt.id)}
-                              className={`p-2.5 rounded-xl border text-left transition-all ${
-                                isSelected
-                                  ? 'bg-[#16223A] border-[#C8A24A] shadow-[0_0_12px_rgba(200,162,74,0.2)]'
-                                  : 'bg-[#111A2E] border-white/[0.06] hover:border-white/20'
-                              }`}
-                            >
-                              <div className={`text-sm font-bold ${isSelected ? 'text-[#C8A24A]' : 'text-[#F3EEE3]'}`}>
-                                {opt.title}
-                              </div>
-                              <div className="text-[10px] text-[#9AA4B8]">{opt.sub}</div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
                     <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
                       <div className="font-semibold text-[#DFBE6E]">Recommended Card Size</div>
                       <div>1080 × 1920 px · 9:16 Vertical · PNG or JPG (under 5 MB)</div>
