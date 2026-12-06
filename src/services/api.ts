@@ -328,5 +328,36 @@ export const api = {
     }
     return data;
   },
+
+  /**
+   * Fetches the saved video generation resolution ('360p' | '720p').
+   */
+  async getVideoQuality(): Promise<{ video_resolution: '360p' | '720p' } | null> {
+    try {
+      const resp = await fetch(`${BASE_URL}/api/settings/video-quality/`);
+      if (resp.ok) {
+        return await resp.json();
+      }
+    } catch (err) {
+      console.warn('Fetch video quality notice:', err);
+    }
+    return null;
+  },
+
+  /**
+   * Persists the selected video generation resolution ('360p' | '720p') for future videos.
+   */
+  async saveVideoQuality(video_resolution: '360p' | '720p'): Promise<{ success: boolean; video_resolution: '360p' | '720p' }> {
+    const resp = await fetch(`${BASE_URL}/api/settings/video-quality/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ video_resolution }),
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to update video quality.');
+    }
+    return data;
+  },
 };
 

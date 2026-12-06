@@ -26,6 +26,7 @@ import {
 
 interface PreviewModalProps {
   job: SocialJob;
+  outroAddsExtra?: boolean;
   onPublishNow: () => Promise<boolean> | boolean | void;
   onEditCaption: (newCaption: string) => void;
   onMakeDifferent: () => void;
@@ -35,6 +36,7 @@ interface PreviewModalProps {
 
 export const PreviewModal: React.FC<PreviewModalProps> = ({
   job,
+  outroAddsExtra = true,
   onPublishNow,
   onEditCaption,
   onMakeDifferent,
@@ -192,8 +194,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                       <div className="relative flex items-center justify-between z-10">
                         <span className="px-2 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
                           {(() => {
-                            const aiSec = job.duration || job.videoDuration || 10;
-                            const total = aiSec + 3;
+                            const sel = job.duration || job.videoDuration || 10;
+                            const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
+                            const total = outroAddsExtra ? sel + 3 : sel;
                             const mins = Math.floor(total / 60);
                             const secs = total % 60;
                             const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
@@ -217,7 +220,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                           {job.previewGraphic.title}
                         </h4>
                         <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/90 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
-                          {job.duration || job.videoDuration || 10}s Scenario + 3s Chambers Bumper ({(job.duration || job.videoDuration || 10) + 3}s Total)
+                          {(() => {
+                            const sel = job.duration || job.videoDuration || 10;
+                            const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
+                            const total = outroAddsExtra ? sel + 3 : sel;
+                            return `${aiSec}s Scenario + 3s Chambers Bumper (${total}s Total)`;
+                          })()}
                         </div>
                       </div>
 

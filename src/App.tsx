@@ -47,6 +47,7 @@ export function App() {
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [outroAddsExtra, setOutroAddsExtra] = useState<boolean>(true);
 
   // Quota Limit -> Schedule Pending Modal
   const [quotaModalState, setQuotaModalState] = useState<{
@@ -119,10 +120,15 @@ export function App() {
       setIsHistoryOpen(true);
     };
 
-    // Load persistent history from Django Neon backend on mount
+    // Load persistent history and admin config from Django Neon backend on mount
     api.fetchHistory().then((records) => {
       if (records && records.length > 0) {
         setHistoryList(records);
+      }
+    }).catch(console.warn);
+    api.fetchQuota().then((q) => {
+      if (q?.config && typeof q.config.outro_adds_extra_duration === 'boolean') {
+        setOutroAddsExtra(q.config.outro_adds_extra_duration);
       }
     }).catch(console.warn);
   }, []);
@@ -484,6 +490,7 @@ export function App() {
                 initialFormat={activeJob.format}
                 initialDuration={activeJob.duration || activeJob.videoDuration || 10}
                 initialSchedule={activeJob.schedule}
+                outroAddsExtra={outroAddsExtra}
                 isMuted={isMuted}
                 onToggleMute={handleToggleMute}
                 onApprove={handleApproveConfirmation}
@@ -521,6 +528,7 @@ export function App() {
             >
               <PreviewModal
                 job={activeJob}
+                outroAddsExtra={outroAddsExtra}
                 onPublishNow={handlePublishNow}
                 onEditCaption={(newCap) => {
                   setActiveJob((prev) => (prev ? { ...prev, caption: newCap } : null));
