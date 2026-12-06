@@ -380,7 +380,7 @@ Requirements:
 
         safe_duration = max(5, min(int(duration or 10), 90))
         config = GlobalRateLimitConfig.get_config()
-        resolution = config.video_resolution if config.video_resolution in ('360p', '720p') else '720p'
+        resolution = config.video_resolution if config.video_resolution in ('360p', '720p') else '360p'
 
         refined_prompt = cls.refine_video_prompt(topic=topic, user_command=user_command, duration=safe_duration)
         try:

@@ -11,6 +11,7 @@ class GlobalRateLimitConfigAdmin(admin.ModelAdmin):
         '__str__',
         'daily_video_limit',
         'daily_post_limit',
+        'video_resolution',
         'allow_parallel_jobs',
         'advocate_name',
         'advocate_phone',

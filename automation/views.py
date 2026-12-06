@@ -586,25 +586,10 @@ class SchedulePendingJobView(APIView):
 class VideoQualitySettingsView(APIView):
     """
     GET /api/settings/video-quality/ -> returns current video_resolution ('360p' or '720p')
-    POST /api/settings/video-quality/ -> updates video_resolution for all future videos
+    Editable only via Django Admin backend dashboard.
     """
     def get(self, request):
         config = GlobalRateLimitConfig.get_config()
         return Response({
-            "video_resolution": config.video_resolution or '720p',
-        }, status=status.HTTP_200_OK)
-
-    def post(self, request):
-        res = str(request.data.get('video_resolution') or '').strip().lower()
-        if res not in ('360p', '720p'):
-            return Response(
-                {"error": "Unsupported resolution. Please choose '360p' or '720p'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        config = GlobalRateLimitConfig.get_config()
-        config.video_resolution = res
-        config.save(update_fields=['video_resolution', 'updated_at'])
-        return Response({
-            "success": True,
-            "video_resolution": config.video_resolution,
+            "video_resolution": config.video_resolution or '360p',
         }, status=status.HTTP_200_OK)

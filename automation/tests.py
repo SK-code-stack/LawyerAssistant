@@ -464,30 +464,24 @@ class AutomationIntegrationTests(TestCase):
         self.assertTrue(bool(rec["caption"]))
 
     def test_video_quality_settings_endpoint_and_gemini_usage(self):
-        """Tests toggling video quality between 360p and 720p and persisting across future generations."""
+        """Tests default 360p video quality and that it is only editable from Django Admin/backend."""
         get_resp = self.client.get("/api/settings/video-quality/")
         self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(get_resp.json()["video_resolution"], "720p")
+        self.assertEqual(get_resp.json()["video_resolution"], "360p")
 
+        # Frontend POST is disabled (admin-only in backend dashboard)
         post_resp = self.client.post(
             "/api/settings/video-quality/",
-            {"video_resolution": "360p"},
+            {"video_resolution": "720p"},
             format="json",
         )
-        self.assertEqual(post_resp.status_code, status.HTTP_200_OK)
-        self.assertEqual(post_resp.json()["video_resolution"], "360p")
+        self.assertEqual(post_resp.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
-        # Invalid resolution rejected
-        bad_resp = self.client.post(
-            "/api/settings/video-quality/",
-            {"video_resolution": "480p"},
-            format="json",
-        )
-        self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # Persists on subsequent GET
+        # Updating via backend model / Django Admin works
+        self.config.video_resolution = "720p"
+        self.config.save()
         get_resp2 = self.client.get("/api/settings/video-quality/")
-        self.assertEqual(get_resp2.json()["video_resolution"], "360p")
+        self.assertEqual(get_resp2.json()["video_resolution"], "720p")
 
     def test_admin_outro_duration_mode_10_plus_3_vs_7_plus_3(self):
         """Tests admin checkbox toggling between 10+3s (13s total) and 7+3s (10s total)."""

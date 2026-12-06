@@ -25,8 +25,8 @@ class GlobalRateLimitConfig(models.Model):
     video_resolution = models.CharField(
         max_length=10,
         choices=[('360p', '360p (Low Cost / Fast)'), ('720p', '720p (Standard HD)')],
-        default='720p',
-        help_text="Video generation resolution for Gemini Omni Flash (360p or 720p)"
+        default='360p',
+        help_text="Video generation resolution for Gemini Omni Flash (360p or 720p, editable in Django Admin)"
     )
     outro_adds_extra_duration = models.BooleanField(
         default=True,
