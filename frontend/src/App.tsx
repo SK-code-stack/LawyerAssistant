@@ -373,18 +373,33 @@ export function App() {
   }, [orbState, showPreview]);
 
   const handleSelectHistoryRecord = (record: HistoryRecord) => {
-    const job = generateMockJob(
+    const baseJob = generateMockJob(
       record.transcript,
       record.platform,
       record.format,
       record.title,
       'now'
     );
-    setActiveJob(job);
+    const hydratedJob: SocialJob = {
+      ...baseJob,
+      id: record.id,
+      caption: record.caption || baseJob.caption,
+      mediaUrl: record.mediaUrl ?? baseJob.mediaUrl,
+      mediaType: record.mediaType ?? baseJob.mediaType,
+      status: record.status === 'Published' ? 'published' : record.status === 'Draft' ? 'draft' : 'completed',
+    };
+    setActiveJob(hydratedJob);
     setShowConfirmation(false);
     setShowWorkFloor(false);
     setShowPreview(true);
     setOrbState('done');
+
+    // Hydrate full live job details from backend when available
+    api.getJobStatus(record.id).then((liveJob) => {
+      if (liveJob) {
+        setActiveJob(liveJob);
+      }
+    }).catch(() => {});
   };
 
   const handleLanguageChange = (mode: LanguageMode) => {

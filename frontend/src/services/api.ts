@@ -1,7 +1,7 @@
 import { SocialJob, HistoryRecord, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
 import { parseSpokenCommand, generateMockJob } from './mockData';
 
-const BASE_URL = import.meta.env.VITE_BACKEND_URL || '';
+const BASE_URL = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/+$/, '');
 
 async function safeJson(resp: Response): Promise<any> {
   const text = await resp.text();
