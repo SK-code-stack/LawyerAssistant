@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { SocialJob, PlatformChoice } from '../types';
 import { voiceService } from '../services/voiceStub';
+import { api } from '../services/api';
 import confetti from 'canvas-confetti';
 import {
   Share2,
@@ -51,8 +52,54 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [editableCaption, setEditableCaption] = useState(job.caption);
   const [isPublishedSuccess, setIsPublishedSuccess] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [activeOutroUrl, setActiveOutroUrl] = useState<string | null>(null);
+  const [showOutroOverlay, setShowOutroOverlay] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const outroTimerRef = useRef<number | null>(null);
 
   const isReel = job.format === 'reel' || job.format === 'both';
+
+  useEffect(() => {
+    if (!isReel) return;
+    let cancelled = false;
+    api.getOutroCard().then((res) => {
+      if (cancelled || !res?.active_outro_card_url) return;
+      const base = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/+$/, '');
+      const resolved = res.active_outro_card_url.startsWith('/') && base
+        ? `${base}${res.active_outro_card_url}`
+        : res.active_outro_card_url;
+      setActiveOutroUrl(resolved);
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (outroTimerRef.current) {
+        window.clearTimeout(outroTimerRef.current);
+      }
+    };
+  }, [isReel]);
+
+  const handleVideoEnded = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const videoEl = e.currentTarget;
+    const baseDur = job.videoDuration || job.duration || 10;
+    const alreadyStitched = Number.isFinite(videoEl.duration) && videoEl.duration >= baseDur + 2;
+
+    if (activeOutroUrl && !alreadyStitched) {
+      setShowOutroOverlay(true);
+      if (outroTimerRef.current) {
+        window.clearTimeout(outroTimerRef.current);
+      }
+      outroTimerRef.current = window.setTimeout(() => {
+        setShowOutroOverlay(false);
+        if (videoRef.current) {
+          videoRef.current.currentTime = 0;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 3000);
+    } else {
+      videoEl.currentTime = 0;
+      videoEl.play().catch(() => {});
+    }
+  };
 
   const triggerPublish = async () => {
     setIsPublishing(true);
@@ -171,14 +218,30 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                     <div className="relative aspect-[4/5] bg-gradient-to-b from-[#111A2E] via-[#0A1020] to-[#050811] flex flex-col justify-between p-4 overflow-hidden border-y border-white/[0.04]">
                       {/* Reel Video Simulation Background Artwork or Real Media */}
                       {job.mediaUrl && job.mediaUrl.endsWith('.mp4') ? (
-                        <video
-                          src={job.mediaUrl}
-                          autoPlay={isPlayingReel}
-                          loop
-                          muted
-                          playsInline
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
+                        <>
+                          <video
+                            ref={videoRef}
+                            src={job.mediaUrl}
+                            autoPlay={isPlayingReel}
+                            controls
+                            muted
+                            playsInline
+                            onEnded={handleVideoEnded}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                          {showOutroOverlay && activeOutroUrl && (
+                            <div className="absolute inset-0 z-20 bg-[#0A1020] flex items-center justify-center animate-fadeIn">
+                              <img
+                                src={activeOutroUrl}
+                                alt="Chambers 3-Second Outro Card"
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute top-3 right-3 px-2 py-0.5 rounded bg-black/75 text-[10px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/40">
+                                3s Chambers Outro
+                              </span>
+                            </div>
+                          )}
+                        </>
                       ) : job.mediaUrl ? (
                         <div className="absolute inset-0">
                           <img src={job.mediaUrl} alt="10s Reel Preview" className="w-full h-full object-cover opacity-60" />

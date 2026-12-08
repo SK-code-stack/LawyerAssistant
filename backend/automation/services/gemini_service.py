@@ -321,41 +321,39 @@ Return valid JSON only:
     @classmethod
     def refine_video_prompt(cls, topic: str, user_command: str = '', duration: int = 10, audio_language: str = 'english') -> str:
         """
-        Refines the user's raw command and legal topic into a rich 9:16 vertical
-        cinematic prompt for Gemini Omni 1.1 Flash using Gemini 3.5 Flash Lite.
+        Refines the user's raw command into a dynamic 9:16 live-action scene
+        with spoken character dialogue (never static B-roll with voiceover)
+        for Gemini Omni 1.1 Flash.
         """
         safe_duration = max(5, min(int(duration or 10), 90))
         lang_norm = 'urdu' if str(audio_language).strip().lower() == 'urdu' else 'english'
-        audio_directive = (
-            "Audio: calm, authoritative spoken legal narration in clear Pakistani Urdu (اردو) with subtle classical instrumental underscore."
-            if lang_norm == 'urdu'
-            else "Audio: calm, authoritative spoken legal narration in clear English with subtle ambient chamber underscore."
-        )
+        scene_seed = (user_command or topic).strip()
+        dialogue_lang_label = "Pakistani Urdu (اردو)" if lang_norm == 'urdu' else "English"
         fallback_prompt = (
-            f"Cinematic 9:16 vertical {safe_duration}-second legal awareness reel set in a dignified Pakistani High Court advocate's chambers. "
-            f"Warm dark navy and gold lighting, leather-bound statute books, brass scales of justice in soft focus, "
-            f"slow steady camera pan. Topic: {topic}. "
-            f"{audio_directive}"
+            f"Cinematic 9:16 vertical {safe_duration}-second live-action dramatic scene enacting: {scene_seed}. "
+            f"Real human characters in natural motion, expressive facial acting, dynamic medium-close and over-the-shoulder camera movement. "
+            f"No static shots, no background narrator voiceover. "
+            f"Audio: characters on screen speak clear, natural, emotionally grounded dialogue in {dialogue_lang_label} with realistic room ambience."
         )
         client = cls.get_client()
         if not client:
             return fallback_prompt
 
         refinement_instruction = f"""
-You are a creative director for a dignified Pakistani High Court Advocate's social media studio.
-Refine the user's request into a single concise visual + audio prompt for a {safe_duration}-second, 9:16 vertical legal awareness video.
+You are a film director creating a {safe_duration}-second, 9:16 vertical live-action scene for Gemini Omni 1.1 Flash.
 
-User Command: "{user_command or topic}"
-Legal Topic: "{topic}"
+User Scene Prompt: "{scene_seed}"
+Legal Context / Topic: "{topic}"
 Target Video Duration: {safe_duration} seconds
-Requested Spoken Audio Language: {"Urdu (اردو)" if lang_norm == "urdu" else "English"}
+Spoken Dialogue Language: {dialogue_lang_label}
 
-Requirements:
-- 9:16 vertical framing, photorealistic, dignified law chambers / courtroom library aesthetic (dark navy, warm brass, statute books, scales of justice).
-- Paced cleanly for a {safe_duration}-second video clip.
-- Strictly no text overlays, no watermarks, no sensationalism.
-- Include a clear Audio direction: spoken narration MUST be in {"clear, dignified Pakistani Urdu" if lang_norm == "urdu" else "clear, dignified English"}.
-- Return ONLY the refined prompt string (max 80 words).
+CRITICAL RULES:
+1. Treat the User Scene Prompt directly as a LIVE-ACTION SCENE and enact it visually (characters, setting, action, conflict/resolution, courtroom or office interaction as described by the user).
+2. NEVER make a static video of books, gavels, or empty rooms with a background voiceover/narrator.
+3. Describe real characters in motion, expressive acting, natural body language, and dynamic camera movement (tracking shot, cut-ins, medium close-ups) paced for {safe_duration} seconds.
+4. Include explicit SPOKEN DIALOGUE lines or exchanges spoken directly by the characters on screen in {dialogue_lang_label} (not passive voiceover).
+5. Strictly no text overlays, no subtitles, no watermarks.
+6. Return ONLY the refined scene + dialogue prompt (max 95 words).
 """
         try:
             response = client.models.generate_content(
