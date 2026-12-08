@@ -241,6 +241,7 @@ export function App() {
     platform: PlatformChoice;
     format: FormatChoice;
     duration?: number;
+    audioLanguage?: 'english' | 'urdu';
     schedule: ScheduleChoice;
     customTime?: string;
   }) => {
@@ -256,6 +257,7 @@ export function App() {
         platform: data.platform,
         format: data.format,
         duration: data.duration,
+        audioLanguage: data.audioLanguage,
         schedule: data.schedule,
         customTime: data.customTime,
       });
@@ -489,6 +491,7 @@ export function App() {
                 initialPlatform={activeJob.platform}
                 initialFormat={activeJob.format}
                 initialDuration={activeJob.duration || activeJob.videoDuration || 10}
+                initialAudioLanguage={activeJob.audioLanguage || 'english'}
                 initialSchedule={activeJob.schedule}
                 outroAddsExtra={outroAddsExtra}
                 isMuted={isMuted}

@@ -319,17 +319,23 @@ Return valid JSON only:
         return StorageService.upload_file(buf.getvalue(), "legal_card.png", "image/png")
 
     @classmethod
-    def refine_video_prompt(cls, topic: str, user_command: str = '', duration: int = 10) -> str:
+    def refine_video_prompt(cls, topic: str, user_command: str = '', duration: int = 10, audio_language: str = 'english') -> str:
         """
         Refines the user's raw command and legal topic into a rich 9:16 vertical
         cinematic prompt for Gemini Omni 1.1 Flash using Gemini 3.5 Flash Lite.
         """
         safe_duration = max(5, min(int(duration or 10), 90))
+        lang_norm = 'urdu' if str(audio_language).strip().lower() == 'urdu' else 'english'
+        audio_directive = (
+            "Audio: calm, authoritative spoken legal narration in clear Pakistani Urdu (اردو) with subtle classical instrumental underscore."
+            if lang_norm == 'urdu'
+            else "Audio: calm, authoritative spoken legal narration in clear English with subtle ambient chamber underscore."
+        )
         fallback_prompt = (
             f"Cinematic 9:16 vertical {safe_duration}-second legal awareness reel set in a dignified Pakistani High Court advocate's chambers. "
             f"Warm dark navy and gold lighting, leather-bound statute books, brass scales of justice in soft focus, "
             f"slow steady camera pan. Topic: {topic}. "
-            f"Audio: calm, authoritative ambient chambers atmosphere with subtle classical instrumental underscore."
+            f"{audio_directive}"
         )
         client = cls.get_client()
         if not client:
@@ -342,12 +348,13 @@ Refine the user's request into a single concise visual + audio prompt for a {saf
 User Command: "{user_command or topic}"
 Legal Topic: "{topic}"
 Target Video Duration: {safe_duration} seconds
+Requested Spoken Audio Language: {"Urdu (اردو)" if lang_norm == "urdu" else "English"}
 
 Requirements:
 - 9:16 vertical framing, photorealistic, dignified law chambers / courtroom library aesthetic (dark navy, warm brass, statute books, scales of justice).
 - Paced cleanly for a {safe_duration}-second video clip.
 - Strictly no text overlays, no watermarks, no sensationalism.
-- Include a brief Audio description (calm, authoritative narration or subtle ambient chamber underscore).
+- Include a clear Audio direction: spoken narration MUST be in {"clear, dignified Pakistani Urdu" if lang_norm == "urdu" else "clear, dignified English"}.
 - Return ONLY the refined prompt string (max 80 words).
 """
         try:
@@ -368,6 +375,7 @@ Requirements:
         topic: str,
         duration: int = 10,
         user_command: str = '',
+        audio_language: str = 'english',
     ) -> tuple[str | None, str | None]:
         """
         Refines the user's prompt with Gemini 3.5 Flash Lite and starts an asynchronous
@@ -382,7 +390,12 @@ Requirements:
         config = GlobalRateLimitConfig.get_config()
         resolution = config.video_resolution if config.video_resolution in ('360p', '720p') else '360p'
 
-        refined_prompt = cls.refine_video_prompt(topic=topic, user_command=user_command, duration=safe_duration)
+        refined_prompt = cls.refine_video_prompt(
+            topic=topic,
+            user_command=user_command,
+            duration=safe_duration,
+            audio_language=audio_language,
+        )
         try:
             from google.genai import interactions
             interaction = client.interactions.create(

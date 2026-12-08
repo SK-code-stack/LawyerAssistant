@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+import { PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
 import { Check, Edit3, Clock, Share2, Video, FileText, ArrowRight, X, Volume2, VolumeX } from 'lucide-react';
 
 interface ConfirmationCardProps {
@@ -9,6 +9,7 @@ interface ConfirmationCardProps {
   initialPlatform: PlatformChoice;
   initialFormat: FormatChoice;
   initialDuration?: number;
+  initialAudioLanguage?: AudioLanguage;
   initialSchedule: ScheduleChoice;
   outroAddsExtra?: boolean;
   isMuted?: boolean;
@@ -18,6 +19,7 @@ interface ConfirmationCardProps {
     platform: PlatformChoice;
     format: FormatChoice;
     duration?: number;
+    audioLanguage?: AudioLanguage;
     schedule: ScheduleChoice;
     customTime?: string;
   }) => void;
@@ -31,6 +33,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialPlatform,
   initialFormat,
   initialDuration = 10,
+  initialAudioLanguage = 'english',
   initialSchedule,
   outroAddsExtra = true,
   isMuted = false,
@@ -43,6 +46,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   const [platform, setPlatform] = useState<PlatformChoice>(initialPlatform);
   const [format, setFormat] = useState<FormatChoice>(initialFormat);
   const [duration, setDuration] = useState<number>(initialDuration);
+  const [audioLanguage, setAudioLanguage] = useState<AudioLanguage>(initialAudioLanguage);
   const [schedule, setSchedule] = useState<ScheduleChoice>(initialSchedule);
   const [customTime, setCustomTime] = useState('18:00');
 
@@ -52,6 +56,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
       platform,
       format,
       duration: format === 'post' ? undefined : duration,
+      audioLanguage: format === 'post' ? undefined : audioLanguage,
       schedule,
       customTime: schedule === 'pick_time' ? customTime : undefined,
     });
@@ -179,10 +184,42 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
             </div>
           </div>
 
-          {/* 2b. Reel Duration Control (10s to 90s, default 10s) */}
+          {/* 2b. Reel Duration & Audio Language Control (10s to 90s, default 10s) */}
           {(format === 'reel' || format === 'both') && (
-            <div className="bg-[#0A1020] p-3 sm:p-3.5 rounded-xl border border-white/[0.06] space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div className="bg-[#0A1020] p-3 sm:p-3.5 rounded-xl border border-white/[0.06] space-y-3">
+              {/* Audio Language Selector (Urdu / English) */}
+              <div className="space-y-1.5">
+                <label className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] flex items-center space-x-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-[#C8A24A]" />
+                  <span>Reel Audio Language</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-[#111A2E] rounded-xl border border-white/[0.06]">
+                  {(
+                    [
+                      { id: 'english', label: 'English Audio' },
+                      { id: 'urdu', label: 'Urdu Audio (اردو)' },
+                    ] as const
+                  ).map((lang) => {
+                    const isActive = audioLanguage === lang.id;
+                    return (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        onClick={() => setAudioLanguage(lang.id)}
+                        className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[40px] flex items-center justify-center ${
+                          isActive
+                            ? 'bg-[#16223A] text-[#C8A24A] shadow-[0_0_12px_rgba(200,162,74,0.18)] border border-[#C8A24A]/40'
+                            : 'text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/[0.03]'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-white/[0.06]">
                 <label className="text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] flex items-center space-x-1.5">
                   <Video className="w-3.5 h-3.5 text-[#C8A24A]" />
                   <span>Video Duration:</span>

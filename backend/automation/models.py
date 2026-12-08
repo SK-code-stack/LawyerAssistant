@@ -185,6 +185,12 @@ class SocialJob(models.Model):
         default=10,
         help_text="Configured duration in seconds (10 to 90 seconds, default: 10s)"
     )
+    audio_language = models.CharField(
+        max_length=16,
+        choices=[('english', 'English'), ('urdu', 'Urdu')],
+        default='english',
+        help_text="Requested spoken audio language for generated reel"
+    )
     schedule = models.CharField(max_length=20, choices=SCHEDULE_CHOICES, default='now')
     scheduled_time_text = models.CharField(max_length=64, blank=True, null=True)
     scheduled_for = models.DateTimeField(blank=True, null=True, help_text="Scheduled future date/time for pending posts")

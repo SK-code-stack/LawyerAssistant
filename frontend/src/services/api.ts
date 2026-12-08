@@ -1,4 +1,4 @@
-import { SocialJob, HistoryRecord, PlatformChoice, FormatChoice, ScheduleChoice } from '../types';
+import { SocialJob, HistoryRecord, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
 import { parseSpokenCommand, generateMockJob } from './mockData';
 
 const BASE_URL = import.meta.env.VITE_BACKEND_URL || '';
@@ -88,6 +88,7 @@ export const api = {
       platform: PlatformChoice;
       format: FormatChoice;
       duration?: number;
+      audioLanguage?: AudioLanguage;
       schedule: ScheduleChoice;
       customTime?: string;
     }

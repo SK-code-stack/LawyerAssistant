@@ -116,6 +116,8 @@ class ApproveJobView(APIView):
         job.detected_topic = request.data.get('topic', job.detected_topic)
         job.platform = request.data.get('platform', job.platform)
         job.format = request.data.get('format', job.format)
+        raw_audio_lang = str(request.data.get('audioLanguage') or request.data.get('audio_language') or job.audio_language or 'english').strip().lower()
+        job.audio_language = 'urdu' if raw_audio_lang == 'urdu' else 'english'
         job.schedule = request.data.get('schedule', job.schedule)
         job.scheduled_time_text = request.data.get('customTime', job.scheduled_time_text)
 
@@ -192,6 +194,7 @@ class ApproveJobView(APIView):
                 job.detected_topic,
                 duration=ai_duration,
                 user_command=job.transcript,
+                audio_language=job.audio_language,
             )
             if op_name:
                 job.operation_id = op_name

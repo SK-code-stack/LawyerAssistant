@@ -17,6 +17,7 @@ class SocialJobSerializer(serializers.ModelSerializer):
     mediaUrl = serializers.CharField(source='media_url', required=False, allow_null=True)
     mediaType = serializers.CharField(source='media_type', required=False)
     videoDuration = serializers.IntegerField(source='video_duration', required=False)
+    audioLanguage = serializers.CharField(source='audio_language', required=False)
     activeAgent = serializers.CharField(source='active_agent', required=False)
     statusMessage = serializers.CharField(source='status_message', required=False)
 
@@ -31,6 +32,7 @@ class SocialJobSerializer(serializers.ModelSerializer):
             'platform',
             'format',
             'videoDuration',
+            'audioLanguage',
             'schedule',
             'scheduledTimeText',
             'status',

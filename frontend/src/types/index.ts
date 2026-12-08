@@ -11,6 +11,7 @@ export type FormatChoice = 'post' | 'reel' | 'both';
 export type ScheduleChoice = 'now' | 'evening' | 'pick_time';
 export type LanguageMode = 'auto' | 'urdu' | 'english';
 export type VideoLanguage = 'English' | 'Urdu' | string;
+export type AudioLanguage = 'english' | 'urdu';
 
 export type AgentRole =
   | 'researcher'
@@ -56,6 +57,7 @@ export interface SocialJob {
   mediaUrl?: string;
   mediaType?: 'image' | 'video' | 'none';
   video_language?: VideoLanguage;
+  audioLanguage?: AudioLanguage;
   reelLanguage?: VideoLanguage;
   voiceoverAudioLabel?: string;
   voiceoverScript?: string;
