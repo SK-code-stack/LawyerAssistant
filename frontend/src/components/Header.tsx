@@ -49,29 +49,29 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="w-full border-b border-white/[0.08] bg-[#0A1020]/80 backdrop-blur-md sticky top-0 z-30 transition-colors">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-2">
         {/* Left: Advocate Chambers Letterhead */}
-        <div className="flex items-center space-x-3.5">
+        <div className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0 flex-1">
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#C8A24A]/40 bg-[#16223A] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.15)] shrink-0">
             <Scale className="w-4 h-4 sm:w-5 sm:h-5 text-[#C8A24A]" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center space-x-2">
-              <h1 className="font-serif text-base sm:text-2xl font-semibold tracking-wide text-[#F3EEE3] whitespace-nowrap">
+            <div className="flex items-center space-x-2 min-w-0">
+              <h1 className="font-serif text-sm sm:text-2xl font-semibold tracking-wide text-[#F3EEE3] truncate">
                 Rana Shujaa Farooq Adv.
               </h1>
-              <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] uppercase tracking-wider font-semibold bg-[#C8A24A]/15 text-[#C8A24A] rounded border border-[#C8A24A]/30 shrink-0">
+              <span className="hidden md:inline-block px-2 py-0.5 text-[10px] uppercase tracking-wider font-semibold bg-[#C8A24A]/15 text-[#C8A24A] rounded border border-[#C8A24A]/30 shrink-0">
                 Chambers
               </span>
             </div>
-            <p className="text-[10px] sm:text-xs text-[#9AA4B8] font-sans tracking-wide whitespace-nowrap">
+            <p className="text-[10px] sm:text-xs text-[#9AA4B8] font-sans tracking-wide truncate">
               Advocates and Legal Consultants
             </p>
           </div>
         </div>
 
-        {/* Right: Clock (Desktop only) + Audio Mute + History Button */}
-        <div className="flex items-center space-x-3 sm:space-x-4">
+        {/* Right: Clock (Desktop only) + Icon Controls (Mute, Settings, History) */}
+        <div className="flex items-center space-x-1.5 sm:space-x-2.5 shrink-0">
           {/* Desktop Clock */}
           <div className="hidden lg:flex flex-col items-end pr-3 border-r border-white/[0.08] text-right">
             <span className="text-xs font-medium text-[#F3EEE3] tabular-nums tracking-wider">
@@ -88,38 +88,35 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onToggleMute}
             aria-label={isMuted ? 'Unmute AI Voice' : 'Mute AI Voice'}
             title={isMuted ? 'AI Voice Muted (Click to unmute)' : 'AI Voice On (Click to mute & stop speaking)'}
-            className={`p-2.5 rounded-lg border transition-all text-xs flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 ${
+            className={`p-2 sm:p-2.5 rounded-lg border transition-all text-xs flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 ${
               isMuted
                 ? 'bg-[#111A2E] border-white/10 text-[#9AA4B8] hover:text-[#F3EEE3]'
                 : 'bg-[#16223A] border-[#C8A24A]/40 text-[#C8A24A] shadow-[0_0_10px_rgba(200,162,74,0.15)]'
             }`}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            <span className="hidden md:inline text-xs font-medium">
-              {isMuted ? 'Muted' : 'Audio On'}
-            </span>
           </button>
 
-          {/* Settings Trigger */}
+          {/* Settings Icon Trigger */}
           <button
             type="button"
             onClick={onOpenSettings}
-            aria-label="Open Chambers Video Settings"
-            title="Video Outro Card Settings"
-            className="p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-[#16223A] hover:border-[#C8A24A]/40 transition-all text-[#F3EEE3] flex items-center space-x-2 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 group"
+            aria-label="Open Chambers Settings"
+            title="Settings"
+            className="p-2 sm:p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-[#16223A] hover:border-[#C8A24A]/40 transition-all text-[#F3EEE3] flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 group"
           >
             <Settings className="w-4 h-4 text-[#9AA4B8] group-hover:text-[#C8A24A] transition-colors" />
-            <span className="hidden sm:inline text-xs font-medium text-[#F3EEE3]">Settings</span>
           </button>
 
-          {/* History Drawer Trigger */}
+          {/* History Icon Trigger */}
           <button
+            type="button"
             onClick={onOpenHistory}
             aria-label="Open Activity History"
-            className="p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-[#16223A] hover:border-[#C8A24A]/40 transition-all text-[#F3EEE3] flex items-center space-x-2 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 group"
+            title="History"
+            className="p-2 sm:p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-[#16223A] hover:border-[#C8A24A]/40 transition-all text-[#F3EEE3] flex items-center space-x-1.5 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/50 group"
           >
             <History className="w-4 h-4 text-[#9AA4B8] group-hover:text-[#C8A24A] transition-colors" />
-            <span className="hidden sm:inline text-xs font-medium text-[#F3EEE3]">History</span>
             {historyCount > 0 && (
               <span className="px-1.5 py-0.2 text-[10px] font-semibold bg-[#C8A24A]/20 text-[#C8A24A] rounded-full border border-[#C8A24A]/30">
                 {historyCount}
