@@ -288,6 +288,32 @@ class PublishJobView(APIView):
             job.caption = new_caption
             job.save()
 
+        # If media_url is missing, try finalizing an in-flight Gemini Omni video before publishing
+        if not job.media_url and job.operation_id:
+            is_done, video_bytes = GeminiService.check_veo_operation_status(job.operation_id)
+            if is_done and video_bytes:
+                config = GlobalRateLimitConfig.get_config()
+                selected_dur = job.video_duration or 10
+                if getattr(config, 'outro_adds_extra_duration', True):
+                    total_duration = selected_dur + 3
+                else:
+                    total_duration = selected_dur
+                master_bytes, _ = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
+                from automation.services.storage_service import StorageService
+                job.media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
+                job.status = 'completed'
+                job.progress = 100
+                job.save()
+
+        if not job.media_url:
+            return Response(
+                {
+                    "success": False,
+                    "error": "Media is still generating or unavailable. Please wait for generation to complete before publishing.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         pub_result = MetaService.publish_job(job)
         serializer = SocialJobSerializer(job)
         is_success = bool(pub_result.get('success'))

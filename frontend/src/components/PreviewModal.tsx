@@ -374,11 +374,11 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 <button
                   type="button"
                   onClick={triggerPublish}
-                  disabled={isPublishing}
-                  className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_15px_rgba(200,162,74,0.3)] flex items-center justify-center space-x-1.5"
+                  disabled={isPublishing || !job.mediaUrl}
+                  className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_15px_rgba(200,162,74,0.3)] flex items-center justify-center space-x-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Publish now</span>
+                  <span>{!job.mediaUrl ? 'Media Not Ready' : 'Publish now'}</span>
                 </button>
               </div>
             </div>
@@ -491,11 +491,13 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               <button
                 type="button"
                 onClick={triggerPublish}
-                disabled={isPublishing}
-                className="w-full sm:flex-1 py-3 px-6 rounded-xl font-semibold text-sm text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_25px_rgba(200,162,74,0.35)] transition-all min-h-[48px] flex items-center justify-center space-x-2 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
+                disabled={isPublishing || !job.mediaUrl}
+                className="w-full sm:flex-1 py-3 px-6 rounded-xl font-semibold text-sm text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_25px_rgba(200,162,74,0.35)] transition-all min-h-[48px] flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
               >
                 {isPublishing ? (
                   <span>Distributing to Meta...</span>
+                ) : !job.mediaUrl ? (
+                  <span>Media Not Ready Yet</span>
                 ) : (
                   <>
                     <Send className="w-4 h-4" />
