@@ -44,33 +44,68 @@ class ParseCommandView(APIView):
     3. Parses intent with Gemini Flash.
     4. Creates draft SocialJob and returns initial payload.
     """
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
     def post(self, request):
-        command_text = request.data.get('command', '').strip()
-        if not command_text:
+        command_text = (request.data.get('command') or '').strip()
+        uploaded_file = request.FILES.get('file')
+        if not command_text and not uploaded_file:
             return Response(
-                {"error": "Command text is required."},
+                {"error": "Command text or media file is required."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        if not command_text:
+            command_text = "Legal awareness post for uploaded media"
 
         client_ip = get_client_ip(request)
 
-        # 1. Concurrency Guard: Check if a generation is currently processing
-        active_job = QuotaService.check_active_generation(client_ip=client_ip)
-        if active_job:
-            serializer = SocialJobSerializer(active_job)
-            return Response({
-                "code": "GENERATION_IN_PROGRESS",
-                "message": (
-                    f"You already have a {active_job.get_format_display()} generation in progress "
-                    f"('{active_job.detected_topic}') which will be ready shortly. Please wait."
-                ),
-                "active_job": serializer.data,
-            }, status=status.HTTP_409_CONFLICT)
+        # 1. Concurrency Guard (only needed for AI generation jobs)
+        if not uploaded_file:
+            active_job = QuotaService.check_active_generation(client_ip=client_ip)
+            if active_job:
+                serializer = SocialJobSerializer(active_job)
+                return Response({
+                    "code": "GENERATION_IN_PROGRESS",
+                    "message": (
+                        f"You already have a {active_job.get_format_display()} generation in progress "
+                        f"('{active_job.detected_topic}') which will be ready shortly. Please wait."
+                    ),
+                    "active_job": serializer.data,
+                }, status=status.HTTP_409_CONFLICT)
 
         # 2. Parse command intent with Gemini
         parsed_intent = GeminiService.parse_command(command_text)
 
-        # 3. Check daily rate limits for the detected format
+        # 3. Handle custom user-uploaded media (bypasses daily AI video/post limit)
+        if uploaded_file:
+            from automation.services.storage_service import StorageService
+            fname = (uploaded_file.name or 'upload.mp4').lower()
+            ctype = (uploaded_file.content_type or '').lower()
+            is_video = ctype.startswith('video/') or fname.endswith(('.mp4', '.mov', '.webm', '.m4v', '.avi'))
+            media_type = 'video' if is_video else 'image'
+            safe_ctype = uploaded_file.content_type or ('video/mp4' if is_video else 'image/jpeg')
+            media_url = StorageService.upload_file(
+                uploaded_file.read(),
+                f"custom_{uuid.uuid4().hex[:8]}_{uploaded_file.name or 'media'}",
+                safe_ctype,
+            )
+            job = SocialJob.objects.create(
+                transcript=command_text,
+                detected_topic=parsed_intent.get('topic', 'Legal Awareness Advisory'),
+                avatar_reply=parsed_intent.get('avatar_reply', 'Media received, Rana Sahib. Confirm platform & schedule to generate caption and hashtags.'),
+                platform=parsed_intent.get('platform', 'both'),
+                format='reel' if is_video else 'post',
+                schedule='now',
+                status='draft',
+                is_user_uploaded=True,
+                media_type=media_type,
+                media_url=media_url,
+                statute_reference=parsed_intent.get('statute_reference', ''),
+                client_ip=client_ip,
+            )
+            return Response(SocialJobSerializer(job).data, status=status.HTTP_201_CREATED)
+
+        # 4. Check daily rate limits for AI-generated content
         allowed, reason, usage_info = QuotaService.check_daily_limits(
             requested_format=parsed_intent.get('format', 'reel'),
             client_ip=client_ip
@@ -82,7 +117,7 @@ class ParseCommandView(APIView):
                 "usage_info": usage_info,
             }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-        # 4. Create Draft Job
+        # 5. Create Draft Job
         job = SocialJob.objects.create(
             transcript=command_text,
             detected_topic=parsed_intent.get('topic', 'Legal Awareness Advisory'),
@@ -131,17 +166,84 @@ class ApproveJobView(APIView):
         max_duration = getattr(config, 'max_video_duration', 90) or 90
         job.video_duration = max(10, min(parsed_duration, max_duration))
 
-        # Check rate limits again upon confirmation
-        allowed, reason, usage_info = QuotaService.check_daily_limits(
-            requested_format=job.format,
-            client_ip=client_ip
-        )
-        if not allowed:
-            return Response({
-                "code": "DAILY_QUOTA_EXCEEDED",
-                "message": reason,
-                "usage_info": usage_info,
-            }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        # If scheduled for a future time ('evening' or 'pick_time'), validate slot & save as 'pending'
+        if job.schedule in ('evening', 'pick_time'):
+            from datetime import datetime, time as dt_time
+            from zoneinfo import ZoneInfo
+
+            tz_name = config.timezone_name or 'Asia/Karachi'
+            try:
+                tz = ZoneInfo(tz_name)
+            except Exception:
+                tz = ZoneInfo('Asia/Karachi')
+
+            now_local = timezone.now().astimezone(tz)
+            scheduled_for_raw = (request.data.get('scheduledFor') or request.data.get('scheduled_for') or '').strip()
+            custom_date_raw = (request.data.get('customDate') or '').strip()
+            custom_time_raw = (request.data.get('customTime') or '').strip()
+
+            dt = None
+            if scheduled_for_raw:
+                try:
+                    dt = datetime.fromisoformat(scheduled_for_raw.replace('Z', '+00:00'))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=tz)
+                except ValueError:
+                    return Response({"error": "Invalid scheduled date/time format."}, status=status.HTTP_400_BAD_REQUEST)
+            elif job.schedule == 'evening':
+                dt = datetime.combine(now_local.date(), dt_time(18, 0), tzinfo=tz)
+            else:
+                try:
+                    target_date = datetime.strptime(custom_date_raw, '%Y-%m-%d').date() if custom_date_raw else now_local.date()
+                    hh, mm = (custom_time_raw or '18:00').split(':')[:2]
+                    dt = datetime.combine(target_date, dt_time(int(hh), int(mm)), tzinfo=tz)
+                except Exception:
+                    return Response({"error": "Invalid custom date or time."}, status=status.HTTP_400_BAD_REQUEST)
+
+            if dt <= timezone.now():
+                return Response(
+                    {"error": "Selected schedule time has already passed. Please choose a future date/time."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            local_dt = timezone.localtime(dt, timezone=tz)
+            if not job.is_user_uploaded:
+                allowed, reason, usage_info = QuotaService.check_daily_limits(
+                    requested_format=job.format,
+                    client_ip=client_ip,
+                    target_date=local_dt.date(),
+                    exclude_job_id=job.id,
+                )
+                if not allowed:
+                    return Response({
+                        "code": "DAILY_QUOTA_EXCEEDED",
+                        "message": reason,
+                        "usage_info": usage_info,
+                    }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+            sched_text = local_dt.strftime("%b %d, %Y at %I:%M %p")
+            job.scheduled_for = dt
+            job.scheduled_time_text = sched_text
+            job.status = 'pending'
+            job.progress = 0
+            job.active_agent = 'publisher'
+            job.status_message = f'Scheduled for {sched_text}'
+            job.save()
+            return Response(SocialJobSerializer(job).data, status=status.HTTP_200_OK)
+
+        # Check rate limits again upon confirmation ('now') for AI-generated jobs only
+        if not job.is_user_uploaded:
+            allowed, reason, usage_info = QuotaService.check_daily_limits(
+                requested_format=job.format,
+                client_ip=client_ip,
+                exclude_job_id=job.id,
+            )
+            if not allowed:
+                return Response({
+                    "code": "DAILY_QUOTA_EXCEEDED",
+                    "message": reason,
+                    "usage_info": usage_info,
+                }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         # Transition job state to processing
         job.status = 'processing'
@@ -166,8 +268,14 @@ class ApproveJobView(APIView):
         job.status_message = 'Generating dignified chamber graphics...'
         job.save()
 
-        # Step 2: Visual Generation
-        if job.format in ['post']:
+        # Step 2: Visual Generation (skip AI media generation for user-uploaded files)
+        if job.is_user_uploaded and job.media_url:
+            job.progress = 100
+            job.status = 'completed'
+            job.active_agent = 'compliance'
+            job.status_message = 'Caption & hashtags ready for your uploaded media.'
+            job.save()
+        elif job.format in ['post']:
             job.media_type = 'image'
             media_url = GeminiService.generate_image_graphic(job.detected_topic, job.preview_graphic)
             job.media_url = media_url
@@ -267,6 +375,39 @@ class JobStatusView(APIView):
                 if not job.media_url:
                     job.media_url = VideoService.get_or_create_outro_bumper_url()
                 job.save()
+
+        serializer = SocialJobSerializer(job)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class UploadJobMediaView(APIView):
+    """
+    POST /api/jobs/<job_id>/media/
+    Accepts a browser-stitched MP4 (AI video + 3s Chambers Outro Card),
+    uploads it to Supabase CDN, and updates job.media_url.
+    """
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, job_identifier):
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        uploaded = request.FILES.get('file')
+        if not uploaded:
+            return Response({"error": "No media file uploaded."}, status=status.HTTP_400_BAD_REQUEST)
+
+        from automation.services.storage_service import StorageService
+        media_url = StorageService.upload_file(
+            uploaded.read(),
+            f"reel_{job.job_code}_stitched.mp4",
+            "video/mp4",
+        )
+        job.media_url = media_url
+        job.media_type = 'video'
+        job.status = 'completed'
+        job.progress = 100
+        job.save()
 
         serializer = SocialJobSerializer(job)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -564,11 +705,28 @@ class SchedulePendingJobView(APIView):
         if dt <= timezone.now():
             return Response({"error": "Please select a future date and time."}, status=status.HTTP_400_BAD_REQUEST)
 
+        local_dt = timezone.localtime(dt, timezone=tz)
+        sched_text = local_dt.strftime("%b %d, %Y at %I:%M %p")
+
         parsed_intent = GeminiService.parse_command(command_text)
         platform = request.data.get('platform') or parsed_intent.get('platform', 'both')
         format_choice = request.data.get('format') or parsed_intent.get('format', 'reel')
         topic = request.data.get('topic') or parsed_intent.get('topic', 'Legal Awareness Advisory')
         statute = parsed_intent.get('statute_reference', '') or 'Family Courts Act 1964'
+        raw_audio_lang = str(request.data.get('audioLanguage') or request.data.get('audio_language') or 'english').strip().lower()
+        audio_lang = 'urdu' if raw_audio_lang == 'urdu' else 'english'
+
+        allowed, reason, usage_info = QuotaService.check_daily_limits(
+            requested_format=format_choice,
+            client_ip=get_client_ip(request),
+            target_date=local_dt.date(),
+        )
+        if not allowed:
+            return Response({
+                "code": "DAILY_QUOTA_EXCEEDED",
+                "message": reason,
+                "usage_info": usage_info,
+            }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         raw_duration = request.data.get('duration', 10)
         try:
@@ -585,9 +743,6 @@ class SchedulePendingJobView(APIView):
             user_command=command_text,
         )
 
-        local_dt = timezone.localtime(dt, timezone=tz)
-        sched_text = local_dt.strftime("%b %d, %Y at %I:%M %p")
-
         job = SocialJob.objects.create(
             transcript=command_text,
             detected_topic=topic,
@@ -595,6 +750,7 @@ class SchedulePendingJobView(APIView):
             platform=platform,
             format=format_choice,
             video_duration=safe_duration,
+            audio_language=audio_lang,
             schedule='pick_time',
             scheduled_for=dt,
             scheduled_time_text=sched_text,
@@ -610,6 +766,136 @@ class SchedulePendingJobView(APIView):
         )
 
         return Response(SocialJobSerializer(job).data, status=status.HTTP_201_CREATED)
+
+
+class DeleteJobView(APIView):
+    """
+    DELETE /api/jobs/<job_identifier>/
+    Deletes a scheduled ('pending') or draft/failed job, freeing its daily slot.
+    Allowed up until generation/publishing starts (even 1 minute before scheduled_for).
+    """
+    def delete(self, request, job_identifier):
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+        if job.status in ('published', 'processing'):
+            return Response(
+                {"error": f"Cannot delete a job that is already {job.status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        job_code = job.job_code
+        job.delete()
+        return Response({"deleted": True, "id": job_code}, status=status.HTTP_200_OK)
+
+
+class ProcessScheduledJobsView(APIView):
+    """
+    GET or POST /api/jobs/process-scheduled/
+    Automatically generates and publishes any 'pending' scheduled jobs whose
+    scheduled_for <= now without requiring further approval.
+    """
+    def _run(self):
+        now = timezone.now()
+        config = GlobalRateLimitConfig.get_config()
+        processed = []
+
+        # 1. Start generation for due pending scheduled jobs
+        due_jobs = SocialJob.objects.filter(status='pending', scheduled_for__lte=now).order_by('scheduled_for')
+        for job in due_jobs:
+            try:
+                job.status = 'processing'
+                job.progress = 20
+                job.active_agent = 'researcher'
+                job.status_message = 'Scheduled time reached — generating automatically...'
+                job.save()
+
+                if not job.caption:
+                    legal_data = GeminiService.generate_legal_content(
+                        topic=job.detected_topic,
+                        statute=job.statute_reference or 'Family Courts Act 1964',
+                        format_choice=job.format,
+                        user_command=job.transcript,
+                    )
+                    job.caption = legal_data.get('caption', '')
+                    job.hashtags = legal_data.get('hashtags', [])
+                    job.statute_reference = legal_data.get('statute_reference', job.statute_reference)
+                    job.preview_graphic = legal_data.get('preview_graphic', {})
+
+                if job.is_user_uploaded and job.media_url:
+                    job.progress = 95
+                    job.save()
+                    MetaService.publish_job(job)
+                    processed.append({"id": job.job_code, "status": job.status})
+                elif job.format == 'post':
+                    job.media_type = 'image'
+                    job.media_url = GeminiService.generate_image_graphic(job.detected_topic, job.preview_graphic)
+                    job.progress = 90
+                    job.save()
+                    MetaService.publish_job(job)
+                    processed.append({"id": job.job_code, "status": job.status})
+                else:
+                    job.media_type = 'video'
+                    selected_dur = job.video_duration or 10
+                    ai_duration = selected_dur if getattr(config, 'outro_adds_extra_duration', True) else max(5, selected_dur - 3)
+                    op_name, _ = GeminiService.start_veo_video_operation(
+                        job.detected_topic,
+                        duration=ai_duration,
+                        user_command=job.transcript,
+                        audio_language=job.audio_language,
+                    )
+                    if op_name:
+                        job.operation_id = op_name
+                        job.progress = 55
+                        job.save()
+                        processed.append({"id": job.job_code, "status": "processing"})
+                    else:
+                        job.media_url = VideoService.get_or_create_outro_bumper_url()
+                        job.save()
+                        MetaService.publish_job(job)
+                        processed.append({"id": job.job_code, "status": job.status})
+            except Exception as e:
+                job.status = 'failed'
+                job.error_message = str(e)
+                job.save()
+                processed.append({"id": job.job_code, "status": "failed", "error": str(e)})
+
+        # 2. Finalize & auto-publish any scheduled jobs still generating video
+        in_flight = SocialJob.objects.filter(
+            status='processing',
+            scheduled_for__isnull=False,
+            operation_id__isnull=False,
+        ).exclude(operation_id='')
+        for job in in_flight:
+            try:
+                is_done, video_bytes = GeminiService.check_veo_operation_status(job.operation_id)
+                if is_done and video_bytes:
+                    selected_dur = job.video_duration or 10
+                    total_dur = selected_dur + 3 if getattr(config, 'outro_adds_extra_duration', True) else selected_dur
+                    master_bytes, _ = VideoService.assemble_reel(video_bytes, total_duration=total_dur)
+                    from automation.services.storage_service import StorageService
+                    job.media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
+                    job.progress = 95
+                    job.save()
+                    MetaService.publish_job(job)
+                    processed.append({"id": job.job_code, "status": job.status})
+                elif is_done:
+                    job.status = 'failed'
+                    job.error_message = 'Scheduled video generation returned no video output.'
+                    job.save()
+                    processed.append({"id": job.job_code, "status": "failed"})
+            except Exception as e:
+                job.status = 'failed'
+                job.error_message = str(e)
+                job.save()
+                processed.append({"id": job.job_code, "status": "failed", "error": str(e)})
+
+        return Response({"processed": processed, "count": len(processed)}, status=status.HTTP_200_OK)
+
+    def get(self, request):
+        return self._run()
+
+    def post(self, request):
+        return self._run()
 
 
 class VideoQualitySettingsView(APIView):

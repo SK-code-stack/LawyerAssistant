@@ -207,6 +207,10 @@ class SocialJob(models.Model):
     preview_graphic = models.JSONField(default=dict, blank=True)
 
     # Generated Media Assets (Supabase CDN)
+    is_user_uploaded = models.BooleanField(
+        default=False,
+        help_text="True if media was uploaded by the user (does not count toward daily AI generation limits)"
+    )
     media_type = models.CharField(max_length=20, choices=[('image', 'Image'), ('video', 'Video'), ('none', 'None')], default='none')
     media_url = models.TextField(blank=True, null=True, help_text="Supabase CDN URL for 10-sec reel or graphic")
     raw_prompt_video_url = models.TextField(blank=True, null=True, help_text="Veo 7-second prompt video before bumper stitching")

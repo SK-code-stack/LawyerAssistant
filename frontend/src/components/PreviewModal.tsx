@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { SocialJob, PlatformChoice } from '../types';
 import { voiceService } from '../services/voiceStub';
 import { api } from '../services/api';
+import { stitchOutroInBrowser } from '../services/videoStitcher';
 import confetti from 'canvas-confetti';
 import {
   Share2,
@@ -33,6 +34,7 @@ interface PreviewModalProps {
   onMakeDifferent: () => void;
   onSchedule: () => void;
   onDismiss: () => void;
+  onJobUpdated?: (updatedJob: SocialJob) => void;
 }
 
 export const PreviewModal: React.FC<PreviewModalProps> = ({
@@ -43,6 +45,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   onMakeDifferent,
   onSchedule,
   onDismiss,
+  onJobUpdated,
 }) => {
   const [activePlatformTab, setActivePlatformTab] = useState<'instagram' | 'facebook'>(
     job.platform === 'facebook' ? 'facebook' : 'instagram'
@@ -52,10 +55,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [editableCaption, setEditableCaption] = useState(job.caption);
   const [isPublishedSuccess, setIsPublishedSuccess] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [isStitchingOutro, setIsStitchingOutro] = useState(false);
   const [activeOutroUrl, setActiveOutroUrl] = useState<string | null>(null);
   const [showOutroOverlay, setShowOutroOverlay] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const outroTimerRef = useRef<number | null>(null);
+  const stitchedUrlsRef = useRef<Set<string>>(new Set());
 
   const isReel = job.format === 'reel' || job.format === 'both';
 
@@ -77,6 +82,31 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
       }
     };
   }, [isReel]);
+
+  const handleVideoLoadedMetadata = async (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const videoEl = e.currentTarget;
+    if (!job.mediaUrl || !activeOutroUrl || isStitchingOutro) return;
+    if (job.mediaUrl.includes('_stitched.mp4') || stitchedUrlsRef.current.has(job.mediaUrl)) return;
+
+    const baseDur = job.videoDuration || job.duration || 10;
+    const alreadyStitched = Number.isFinite(videoEl.duration) && videoEl.duration >= baseDur + 2;
+    if (alreadyStitched) return;
+
+    stitchedUrlsRef.current.add(job.mediaUrl);
+    setIsStitchingOutro(true);
+    try {
+      const stitchedBlob = await stitchOutroInBrowser(job.mediaUrl, activeOutroUrl);
+      const updatedJob = await api.uploadStitchedVideo(job.id, stitchedBlob);
+      if (updatedJob?.mediaUrl) {
+        stitchedUrlsRef.current.add(updatedJob.mediaUrl);
+      }
+      onJobUpdated?.(updatedJob);
+    } catch (err) {
+      console.warn('Browser outro stitching fallback to preview overlay:', err);
+    } finally {
+      setIsStitchingOutro(false);
+    }
+  };
 
   const handleVideoEnded = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const videoEl = e.currentTarget;
@@ -226,9 +256,15 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                             controls
                             muted
                             playsInline
+                            onLoadedMetadata={handleVideoLoadedMetadata}
                             onEnded={handleVideoEnded}
                             className="absolute inset-0 w-full h-full object-cover"
                           />
+                          {isStitchingOutro && (
+                            <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-black/80 border border-[#C8A24A]/50 text-[11px] font-medium text-[#DFBE6E]">
+                              Attaching 3s Chambers Outro...
+                            </div>
+                          )}
                           {showOutroOverlay && activeOutroUrl && (
                             <div className="absolute inset-0 z-20 bg-[#0A1020] flex items-center justify-center animate-fadeIn">
                               <img
@@ -236,9 +272,6 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                                 alt="Chambers 3-Second Outro Card"
                                 className="w-full h-full object-cover"
                               />
-                              <span className="absolute top-3 right-3 px-2 py-0.5 rounded bg-black/75 text-[10px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/40">
-                                3s Chambers Outro
-                              </span>
                             </div>
                           )}
                         </>
@@ -253,53 +286,58 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                         </div>
                       )}
 
-                      {/* Top Reel Badge */}
-                      <div className="relative flex items-center justify-between z-10">
-                        <span className="px-2 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
-                          {(() => {
-                            const sel = job.duration || job.videoDuration || 10;
-                            const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
-                            const total = outroAddsExtra ? sel + 3 : sel;
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
-                            const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-                            return `REEL · ${timeStr} (${aiSec}s AI + 3s Outro)`;
-                          })()}
-                        </span>
-                        <button
-                          onClick={() => setIsPlayingReel(!isPlayingReel)}
-                          className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3]"
-                        >
-                          {isPlayingReel ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                        </button>
-                      </div>
+                      {/* Fallback overlays only when no real MP4 video is loaded */}
+                      {(!job.mediaUrl || !job.mediaUrl.endsWith('.mp4')) && (
+                        <>
+                          {/* Top Reel Badge */}
+                          <div className="relative flex items-center justify-between z-10">
+                            <span className="px-2 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-[#DFBE6E] border border-[#C8A24A]/30">
+                              {(() => {
+                                const sel = job.duration || job.videoDuration || 10;
+                                const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
+                                const total = outroAddsExtra ? sel + 3 : sel;
+                                const mins = Math.floor(total / 60);
+                                const secs = total % 60;
+                                const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+                                return `REEL · ${timeStr} (${aiSec}s AI + 3s Outro)`;
+                              })()}
+                            </span>
+                            <button
+                              onClick={() => setIsPlayingReel(!isPlayingReel)}
+                              className="w-6 h-6 rounded-full bg-black/60 flex items-center justify-center text-[#F3EEE3]"
+                            >
+                              {isPlayingReel ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                            </button>
+                          </div>
 
-                      {/* Kinetic Center Quote */}
-                      <div className="relative z-10 my-auto text-center px-2">
-                        <span className="text-[10px] uppercase tracking-widest text-[#C8A24A] font-semibold block mb-1">
-                          {job.statuteReference || 'Family Courts Act 1964'}
-                        </span>
-                        <h4 className="font-serif text-lg font-bold text-[#F3EEE3] leading-tight drop-shadow-md">
-                          {job.previewGraphic.title}
-                        </h4>
-                        <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/90 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
-                          {(() => {
-                            const sel = job.duration || job.videoDuration || 10;
-                            const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
-                            const total = outroAddsExtra ? sel + 3 : sel;
-                            return `${aiSec}s Scenario + 3s Chambers Bumper (${total}s Total)`;
-                          })()}
-                        </div>
-                      </div>
+                          {/* Kinetic Center Quote */}
+                          <div className="relative z-10 my-auto text-center px-2">
+                            <span className="text-[10px] uppercase tracking-widest text-[#C8A24A] font-semibold block mb-1">
+                              {job.statuteReference || 'Family Courts Act 1964'}
+                            </span>
+                            <h4 className="font-serif text-lg font-bold text-[#F3EEE3] leading-tight drop-shadow-md">
+                              {job.previewGraphic.title}
+                            </h4>
+                            <div className="mt-2.5 inline-block px-2.5 py-1 rounded bg-[#16223A]/90 border border-[#C8A24A]/40 text-[10px] text-[#DFBE6E]">
+                              {(() => {
+                                const sel = job.duration || job.videoDuration || 10;
+                                const aiSec = outroAddsExtra ? sel : Math.max(5, sel - 3);
+                                const total = outroAddsExtra ? sel + 3 : sel;
+                                return `${aiSec}s Scenario + 3s Chambers Bumper (${total}s Total)`;
+                              })()}
+                            </div>
+                          </div>
 
-                      {/* Reel Bottom Details */}
-                      <div className="relative z-10 text-[9px] text-[#9AA4B8] flex items-center justify-between">
-                        <span className="flex items-center space-x-1">
-                          <Volume2 className="w-3 h-3 text-[#C8A24A]" />
-                          <span>Original audio · Rana Shujaa Farooq Adv.</span>
-                        </span>
-                        <span className="text-[#3FB68B]">1080p 60fps</span>
-                      </div>
+                          {/* Reel Bottom Details */}
+                          <div className="relative z-10 text-[9px] text-[#9AA4B8] flex items-center justify-between">
+                            <span className="flex items-center space-x-1">
+                              <Volume2 className="w-3 h-3 text-[#C8A24A]" />
+                              <span>Original audio · Rana Shujaa Farooq Adv.</span>
+                            </span>
+                            <span className="text-[#3FB68B]">1080p 60fps</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   ) : (
                     // Editorial Square Post Graphic
@@ -437,11 +475,11 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 <button
                   type="button"
                   onClick={triggerPublish}
-                  disabled={isPublishing || !job.mediaUrl}
+                  disabled={isPublishing || isStitchingOutro || !job.mediaUrl}
                   className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_15px_rgba(200,162,74,0.3)] flex items-center justify-center space-x-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{!job.mediaUrl ? 'Media Not Ready' : 'Publish now'}</span>
+                  <span>{isStitchingOutro ? 'Attaching Outro...' : !job.mediaUrl ? 'Media Not Ready' : 'Publish now'}</span>
                 </button>
               </div>
             </div>
@@ -554,11 +592,13 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               <button
                 type="button"
                 onClick={triggerPublish}
-                disabled={isPublishing || !job.mediaUrl}
+                disabled={isPublishing || isStitchingOutro || !job.mediaUrl}
                 className="w-full sm:flex-1 py-3 px-6 rounded-xl font-semibold text-sm text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_25px_rgba(200,162,74,0.35)] transition-all min-h-[48px] flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
               >
                 {isPublishing ? (
                   <span>Distributing to Meta...</span>
+                ) : isStitchingOutro ? (
+                  <span>Attaching 3s Outro...</span>
                 ) : !job.mediaUrl ? (
                   <span>Media Not Ready Yet</span>
                 ) : (

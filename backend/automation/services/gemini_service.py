@@ -345,16 +345,21 @@ You are a film director creating a {safe_duration}-second, 9:16 vertical live-ac
 User Scene Prompt: "{scene_seed}"
 Legal Context / Topic: "{topic}"
 Target Video Duration: {safe_duration} seconds
-Spoken Dialogue Language: {dialogue_lang_label}
+MANDATORY Spoken Dialogue Language: {dialogue_lang_label}
 
 CRITICAL RULES:
 1. Treat the User Scene Prompt directly as a LIVE-ACTION SCENE and enact it visually (characters, setting, action, conflict/resolution, courtroom or office interaction as described by the user).
 2. NEVER make a static video of books, gavels, or empty rooms with a background voiceover/narrator.
 3. Describe real characters in motion, expressive acting, natural body language, and dynamic camera movement (tracking shot, cut-ins, medium close-ups) paced for {safe_duration} seconds.
-4. Include explicit SPOKEN DIALOGUE lines or exchanges spoken directly by the characters on screen in {dialogue_lang_label} (not passive voiceover).
+4. Include 1-2 short, natural SPOKEN DIALOGUE lines spoken directly by the characters on screen strictly in {dialogue_lang_label} (write the spoken dialogue words in {dialogue_lang_label}—do NOT write dialogue in any other language).
 5. Strictly no text overlays, no subtitles, no watermarks.
 6. Return ONLY the refined scene + dialogue prompt (max 95 words).
 """
+        lang_tag = (
+            "Audio language: Pakistani Urdu dialogue ONLY (اردو میں مکالمے)."
+            if lang_norm == 'urdu'
+            else "Audio language: English dialogue ONLY."
+        )
         try:
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
@@ -362,7 +367,9 @@ CRITICAL RULES:
                 config=types.GenerateContentConfig(temperature=0.4),
             )
             refined = (response.text or "").strip()
-            return refined or fallback_prompt
+            if refined:
+                return f"{refined} {lang_tag}"
+            return fallback_prompt
         except Exception as e:
             print(f"Gemini prompt refinement fallback: {e}")
             return fallback_prompt

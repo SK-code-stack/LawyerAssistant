@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { LanguageMode, OrbState } from '../types';
-import { Mic, MicOff, Send, X, Globe, Sparkles } from 'lucide-react';
+import { Mic, Send, X, Globe, Sparkles, Plus, Upload, Film, Image as ImageIcon } from 'lucide-react';
 import { voiceService } from '../services/voiceStub';
 
 interface CommandBarProps {
@@ -11,7 +11,7 @@ interface CommandBarProps {
   onStartListening: () => void;
   onSubmitListening: () => void;
   onCancelListening: () => void;
-  onSubmitTextCommand: (text: string) => void;
+  onSubmitTextCommand: (text: string, mediaFile?: File | null) => void;
 }
 
 export const CommandBar: React.FC<CommandBarProps> = ({
@@ -25,15 +25,28 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onSubmitTextCommand,
 }) => {
   const [textInput, setTextInput] = useState('');
+  const [showDropBox, setShowDropBox] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isListening = orbState === 'listening';
   const isBusy = orbState === 'thinking' || orbState === 'working';
 
+  const handleFileSelect = (file: File | null | undefined) => {
+    if (!file) return;
+    setSelectedFile(file);
+    setShowDropBox(false);
+  };
+
   const handleTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!textInput.trim() || isBusy) return;
-    onSubmitTextCommand(textInput.trim());
+    if ((!textInput.trim() && !selectedFile) || isBusy) return;
+    const prompt = textInput.trim() || `Create caption and hashtags for ${selectedFile?.name || 'uploaded media'}`;
+    onSubmitTextCommand(prompt, selectedFile);
     setTextInput('');
+    setSelectedFile(null);
+    setShowDropBox(false);
   };
 
   const handleChipClick = (promptText: string) => {
@@ -103,8 +116,100 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           </div>
         )}
 
+        {/* Drop Box Modal/Popover for User Media Upload (Does NOT count toward AI daily limit) */}
+        {showDropBox && !isBusy && (
+          <div className="mb-2.5 p-3.5 rounded-2xl bg-[#111A2E] border border-[#C8A24A]/40 shadow-[0_12px_35px_rgba(0,0,0,0.65)]">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-[#DFBE6E]">
+                Upload Your Own Video or Image (0 AI Video Quota Used)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowDropBox(false)}
+                className="p-1 rounded-lg text-[#9AA4B8] hover:text-[#F3EEE3]"
+                aria-label="Close upload drop box"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFileSelect(e.dataTransfer.files?.[0]);
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-colors ${
+                isDragging
+                  ? 'border-[#C8A24A] bg-[#C8A24A]/10'
+                  : 'border-white/15 hover:border-[#C8A24A]/60 bg-[#0A1020]/70'
+              }`}
+            >
+              <Upload className="w-6 h-6 text-[#C8A24A] mx-auto mb-1.5" />
+              <p className="text-xs text-[#F3EEE3] font-medium">
+                Drop your video or image here, or tap to browse
+              </p>
+              <p className="text-[11px] text-[#9AA4B8] mt-0.5">
+                Supports MP4, MOV, WebM, JPG, PNG · AI generates caption &amp; hashtags only
+              </p>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/*,image/*"
+                className="hidden"
+                onChange={(e) => handleFileSelect(e.target.files?.[0])}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Selected Custom Media Chip */}
+        {selectedFile && (
+          <div className="mb-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#16223A] border border-[#3FB68B]/40 text-xs">
+            <div className="flex items-center space-x-2 min-w-0">
+              {selectedFile.type.startsWith('video/') ? (
+                <Film className="w-3.5 h-3.5 text-[#3FB68B] shrink-0" />
+              ) : (
+                <ImageIcon className="w-3.5 h-3.5 text-[#3FB68B] shrink-0" />
+              )}
+              <span className="text-[#F3EEE3] font-medium truncate">{selectedFile.name}</span>
+              <span className="text-[10px] text-[#3FB68B] shrink-0 hidden sm:inline">
+                (Caption &amp; Hashtags Only · 0 AI Quota)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedFile(null)}
+              className="text-[#9AA4B8] hover:text-rose-400 p-0.5 shrink-0"
+              aria-label="Remove attached media"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Main Controls Row */}
         <div className="flex items-center space-x-2 sm:space-x-3">
+          {/* + Button to open Media Upload Drop Box */}
+          <button
+            type="button"
+            disabled={isListening || isBusy}
+            onClick={() => setShowDropBox((prev) => !prev)}
+            title="Upload your own video or image (does not count toward daily limit)"
+            aria-label="Upload custom media"
+            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 transition-all disabled:opacity-40 ${
+              showDropBox || selectedFile
+                ? 'bg-[#16223A] border-[#C8A24A] text-[#C8A24A]'
+                : 'bg-[#111A2E] border-white/[0.08] text-[#9AA4B8] hover:text-[#C8A24A] hover:border-[#C8A24A]/40'
+            }`}
+          >
+            <Plus className="w-5 h-5" />
+          </button>
           {/* Language Mode Selector Dropdown/Toggle */}
           <div className="relative shrink-0">
             <div className="flex items-center bg-[#111A2E] border border-white/[0.08] rounded-xl p-1 text-xs">
@@ -143,19 +248,12 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               placeholder={
                 isListening
                   ? 'Listening... tap gold mic or orb when finished'
+                  : selectedFile
+                  ? 'Describe your video/image for caption & hashtags...'
                   : 'Type command in English or اردو...'
               }
-              className="w-full bg-[#111A2E] border border-white/[0.08] focus:border-[#C8A24A]/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/30 transition-all disabled:opacity-60 pr-10"
+              className="w-full bg-[#111A2E] border border-white/[0.08] focus:border-[#C8A24A]/60 rounded-xl px-4 py-3 text-xs sm:text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/30 transition-all disabled:opacity-60"
             />
-            {textInput.trim() && (
-              <button
-                type="submit"
-                aria-label="Submit command"
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#C8A24A] hover:bg-white/5 transition-colors"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            )}
           </form>
 
           {/* Large Thumb-Reachable Primary Action Button (Min 48px target) */}
@@ -184,7 +282,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   <Send className="w-5 h-5" />
                 </button>
               </>
-            ) : textInput.trim() ? (
+            ) : textInput.trim() || selectedFile ? (
               /* When user typed text, big button becomes gold SEND */
               <button
                 type="button"

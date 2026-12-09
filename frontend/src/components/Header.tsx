@@ -3,6 +3,7 @@ import { History, Volume2, VolumeX, Scale, Settings } from 'lucide-react';
 import { voiceService } from '../services/voiceStub';
 
 interface HeaderProps {
+  onGoHome?: () => void;
   onOpenHistory: () => void;
   onOpenSettings: () => void;
   historyCount: number;
@@ -11,6 +12,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  onGoHome,
   onOpenHistory,
   onOpenSettings,
   historyCount,
@@ -50,14 +52,20 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="w-full border-b border-white/[0.08] bg-[#0A1020]/80 backdrop-blur-md sticky top-0 z-30 transition-colors">
       <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-2">
-        {/* Left: Advocate Chambers Letterhead */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0 flex-1">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#C8A24A]/40 bg-[#16223A] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.15)] shrink-0">
+        {/* Left: Advocate Chambers Letterhead (Click to return Home) */}
+        <button
+          type="button"
+          onClick={onGoHome}
+          aria-label="Return to Home"
+          title="Return to Home"
+          className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0 flex-1 text-left cursor-pointer group focus:outline-none rounded-xl py-1 -ml-1 px-1 hover:bg-white/[0.03] transition-colors"
+        >
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#C8A24A]/40 bg-[#16223A] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.15)] group-hover:border-[#C8A24A] transition-colors shrink-0">
             <Scale className="w-4 h-4 sm:w-5 sm:h-5 text-[#C8A24A]" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center space-x-2 min-w-0">
-              <h1 className="font-serif text-sm sm:text-2xl font-semibold tracking-wide text-[#F3EEE3] truncate">
+              <h1 className="font-serif text-sm sm:text-2xl font-semibold tracking-wide text-[#F3EEE3] group-hover:text-[#DFBE6E] transition-colors truncate">
                 Rana Shujaa Farooq Adv.
               </h1>
               <span className="hidden md:inline-block px-2 py-0.5 text-[10px] uppercase tracking-wider font-semibold bg-[#C8A24A]/15 text-[#C8A24A] rounded border border-[#C8A24A]/30 shrink-0">
@@ -68,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
               Advocates and Legal Consultants
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Right: Clock (Desktop only) + Icon Controls (Mute, Settings, History) */}
         <div className="flex items-center space-x-1.5 sm:space-x-2.5 shrink-0">

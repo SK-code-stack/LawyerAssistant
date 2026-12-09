@@ -12,8 +12,9 @@ import {
   Heart,
   MessageCircle,
   Eye,
-  TrendingUp,
   Repeat2,
+  Trash2,
+  Download,
 } from 'lucide-react';
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -36,6 +37,7 @@ interface HistoryDrawerProps {
   records: HistoryRecord[];
   onSelectRecord?: (record: HistoryRecord) => void;
   onRerunTopic?: (topic: string) => void;
+  onDeleteRecord?: (recordId: string) => Promise<void> | void;
 }
 
 export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
@@ -44,11 +46,46 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   records,
   onSelectRecord,
   onRerunTopic,
+  onDeleteRecord,
 }) => {
   const [filterPlatform, setFilterPlatform] = useState<'all' | 'instagram' | 'facebook'>('all');
+  const [showScheduledOnly, setShowScheduledOnly] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadMedia = async (item: HistoryRecord) => {
+    if (!item.mediaUrl) return;
+    setDownloadingId(item.id);
+    const ext = item.mediaType === 'video' || item.mediaUrl.toLowerCase().includes('.mp4') ? 'mp4' : 'png';
+    const filename = `${item.id || 'reel'}.${ext}`;
+    try {
+      const resp = await fetch(item.mediaUrl);
+      if (!resp.ok) throw new Error('Download failed');
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch {
+      window.open(item.mediaUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const scheduledRecords = records.filter(
+    (r) => r.status === 'Pending' || r.status === 'Scheduled'
+  );
 
   // Filtered records
   const filteredRecords = records.filter((r) => {
+    if (showScheduledOnly && r.status !== 'Pending' && r.status !== 'Scheduled') {
+      return false;
+    }
     if (filterPlatform === 'all') return true;
     if (filterPlatform === 'instagram') return r.platform === 'instagram' || r.platform === 'both';
     if (filterPlatform === 'facebook') return r.platform === 'facebook' || r.platform === 'both';
@@ -89,7 +126,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 26, stiffness: 240 }}
-            className="fixed top-0 right-0 bottom-0 w-full max-w-lg bg-[#0D1526] border-l border-white/[0.08] shadow-2xl z-50 flex flex-col select-none"
+            className="fixed top-0 right-0 bottom-0 w-full sm:max-w-lg h-[100dvh] bg-[#0D1526] border-l border-white/[0.08] shadow-2xl z-50 flex flex-col select-none overflow-hidden"
           >
             {/* Header */}
             <div className="p-4 sm:p-5 border-b border-white/[0.08] flex items-center justify-between bg-[#111A2E]">
@@ -116,14 +153,24 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             </div>
 
             {/* Performance Overview Banner */}
-            <div className="p-4 bg-[#111A2E]/70 border-b border-white/[0.06]">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] uppercase tracking-wider font-semibold text-[#C8A24A] flex items-center space-x-1.5">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>Rana Shujaa Farooq Adv High Court Performance</span>
+            <div className="p-3 sm:p-4 bg-[#111A2E]/70 border-b border-white/[0.06] space-y-2.5">
+              {/* Full-width Scheduled Filter Button */}
+              <button
+                type="button"
+                onClick={() => setShowScheduledOnly((prev) => !prev)}
+                className={`w-full py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-center space-x-2 transition-all ${
+                  showScheduledOnly
+                    ? 'bg-[#C8A24A] text-[#0A1020] border-[#DFBE6E] shadow-[0_0_16px_rgba(200,162,74,0.35)]'
+                    : 'bg-[#16223A] text-[#DFBE6E] border-[#C8A24A]/40 hover:bg-[#1C2B4A] hover:border-[#C8A24A]'
+                }`}
+              >
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span>
+                  {showScheduledOnly
+                    ? `Showing Scheduled (${scheduledRecords.length}) · Tap for All`
+                    : `Scheduled (${scheduledRecords.length})`}
                 </span>
-                <span className="text-[10px] text-[#9AA4B8]">Advocates and Legal Consult · Trust | Privacy | Completion</span>
-              </div>
+              </button>
               <div className="grid grid-cols-4 gap-2 text-center">
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
                   <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalReachDisplay}</div>
@@ -364,7 +411,38 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       <span className="text-[#DFBE6E] font-medium text-[11px]">
                         {item.format.toUpperCase()} · {item.platform === 'both' ? 'IG + FB' : item.platform.toUpperCase()}
                       </span>
-                      <div className="flex items-center space-x-2">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {item.status === 'Published' && item.mediaUrl && !item.mediaExpired && (
+                          <button
+                            type="button"
+                            disabled={downloadingId === item.id}
+                            onClick={() => handleDownloadMedia(item)}
+                            className="text-[#3FB68B] hover:text-[#5eead4] flex items-center space-x-1 px-2.5 py-1 rounded bg-[#3FB68B]/10 hover:bg-[#3FB68B]/20 border border-[#3FB68B]/30 transition-colors disabled:opacity-50"
+                            title="Download published reel/media"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>{downloadingId === item.id ? 'Saving...' : 'Download'}</span>
+                          </button>
+                        )}
+                        {(item.status === 'Pending' || item.status === 'Scheduled') && onDeleteRecord && (
+                          <button
+                            type="button"
+                            disabled={deletingId === item.id}
+                            onClick={async () => {
+                              setDeletingId(item.id);
+                              try {
+                                await onDeleteRecord(item.id);
+                              } finally {
+                                setDeletingId(null);
+                              }
+                            }}
+                            className="text-rose-400 hover:text-rose-300 flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors disabled:opacity-50"
+                            title="Delete scheduled reel and free this day's slot"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{deletingId === item.id ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        )}
                         {onRerunTopic && (
                           <button
                             type="button"

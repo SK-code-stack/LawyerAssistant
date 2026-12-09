@@ -49,13 +49,14 @@ export interface SocialJob {
   progress: number;
   activeAgentIndex: number;
   activeAgent?: string;
-  status?: 'draft' | 'queued' | 'processing' | 'completed' | 'published' | 'failed';
+  status?: 'draft' | 'pending' | 'queued' | 'processing' | 'completed' | 'published' | 'failed';
   statusMessage?: string;
   caption: string;
   hashtags: string[];
   statuteReference: string;
   mediaUrl?: string;
   mediaType?: 'image' | 'video' | 'none';
+  isUserUploaded?: boolean;
   video_language?: VideoLanguage;
   audioLanguage?: AudioLanguage;
   reelLanguage?: VideoLanguage;

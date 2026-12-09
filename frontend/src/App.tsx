@@ -98,6 +98,20 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [orbState, isHistoryOpen]);
 
+  // Periodically trigger due scheduled jobs (when app is open) so scheduled reels auto-generate & publish
+  useEffect(() => {
+    const runScheduledCheck = () => {
+      api.processScheduledJobs().then((res) => {
+        if (res.count > 0) {
+          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        }
+      }).catch(() => {});
+    };
+    runScheduledCheck();
+    const timer = window.setInterval(runScheduledCheck, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // Automated testing / screenshot hooks
   useEffect(() => {
     (window as any).__triggerListening = (text: string) => {
@@ -185,7 +199,7 @@ export function App() {
   }, []);
 
   // Process typed or spoken command through Chief of Staff logic
-  const processCommandText = async (commandText: string) => {
+  const processCommandText = async (commandText: string, mediaFile?: File | null) => {
     setOrbState('thinking');
     setShowConfirmation(false);
     setShowWorkFloor(false);
@@ -193,7 +207,7 @@ export function App() {
 
     try {
       // Connect to Django backend with fallback
-      const job = await api.submitCommand(commandText);
+      const job = await api.submitCommand(commandText, mediaFile);
       setActiveJob(job);
       setOrbState('speaking');
 
@@ -243,14 +257,19 @@ export function App() {
     duration?: number;
     audioLanguage?: 'english' | 'urdu';
     schedule: ScheduleChoice;
+    customDate?: string;
     customTime?: string;
   }) => {
     if (!activeJob) return;
 
+    const isScheduledFuture = data.schedule !== 'now';
+
     try {
       setShowConfirmation(false);
       setOrbState('working');
-      setShowWorkFloor(true);
+      if (!isScheduledFuture) {
+        setShowWorkFloor(true);
+      }
 
       const updatedJob = await api.approveJob(activeJob.id, {
         topic: data.topic,
@@ -259,8 +278,29 @@ export function App() {
         duration: data.duration,
         audioLanguage: data.audioLanguage,
         schedule: data.schedule,
+        customDate: data.customDate,
         customTime: data.customTime,
       });
+
+      if (updatedJob.status === 'pending') {
+        setShowWorkFloor(false);
+        setActiveJob(null);
+        setOrbState('idle');
+        api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        setErrorState({
+          type: 'general',
+          message: `Scheduled for ${updatedJob.scheduledTimeText || 'selected time'}. It will generate and publish automatically without further approval.`,
+        });
+        return;
+      }
+
+      if (updatedJob.isUserUploaded && updatedJob.status === 'completed') {
+        setShowWorkFloor(false);
+        setActiveJob(updatedJob);
+        setShowPreview(true);
+        setOrbState('done');
+        return;
+      }
 
       setActiveJob(updatedJob);
     } catch (err: any) {
@@ -353,6 +393,8 @@ export function App() {
 
   const handleDismissToCommandDesk = () => {
     voiceService.stopSpeaking();
+    setIsHistoryOpen(false);
+    setIsSettingsOpen(false);
     setShowPreview(false);
     setShowWorkFloor(false);
     setShowConfirmation(false);
@@ -411,7 +453,7 @@ export function App() {
 
   return (
     <div
-      className={`min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-hidden ${
+      className={`min-h-screen bg-[#0A1020] text-[#F3EEE3] flex flex-col law-firm-vignette relative overflow-x-clip ${
         hasActiveJob
           ? 'pb-36 sm:pb-32'
           : orbState === 'listening' || orbState === 'thinking'
@@ -421,6 +463,7 @@ export function App() {
     >
       {/* 1. Dignified Law-Firm Header */}
       <Header
+        onGoHome={handleDismissToCommandDesk}
         onOpenHistory={() => {
           setIsHistoryOpen(true);
           api.fetchHistory(true).then((records) => {
@@ -508,6 +551,7 @@ export function App() {
                 initialDuration={activeJob.duration || activeJob.videoDuration || 10}
                 initialAudioLanguage={activeJob.audioLanguage || 'english'}
                 initialSchedule={activeJob.schedule}
+                isUserUploaded={activeJob.isUserUploaded}
                 outroAddsExtra={outroAddsExtra}
                 isMuted={isMuted}
                 onToggleMute={handleToggleMute}
@@ -548,6 +592,7 @@ export function App() {
                 job={activeJob}
                 outroAddsExtra={outroAddsExtra}
                 onPublishNow={handlePublishNow}
+                onJobUpdated={(updatedJob) => setActiveJob(updatedJob)}
                 onEditCaption={(newCap) => {
                   setActiveJob((prev) => (prev ? { ...prev, caption: newCap } : null));
                 }}
@@ -589,6 +634,17 @@ export function App() {
         records={historyList}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
+        onDeleteRecord={async (recordId) => {
+          try {
+            await api.deleteJob(recordId);
+            setHistoryList((prev) => prev.filter((r) => r.id !== recordId));
+          } catch (err: any) {
+            setErrorState({
+              type: 'general',
+              message: err?.message || 'Could not delete scheduled item.',
+            });
+          }
+        }}
       />
 
       {/* 9. Chambers Video Outro Settings Modal */}

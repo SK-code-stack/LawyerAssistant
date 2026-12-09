@@ -18,6 +18,7 @@ class SocialJobSerializer(serializers.ModelSerializer):
     mediaType = serializers.CharField(source='media_type', required=False)
     videoDuration = serializers.IntegerField(source='video_duration', required=False)
     audioLanguage = serializers.CharField(source='audio_language', required=False)
+    isUserUploaded = serializers.BooleanField(source='is_user_uploaded', required=False)
     activeAgent = serializers.CharField(source='active_agent', required=False)
     statusMessage = serializers.CharField(source='status_message', required=False)
 
@@ -45,6 +46,7 @@ class SocialJobSerializer(serializers.ModelSerializer):
             'previewGraphic',
             'mediaType',
             'mediaUrl',
+            'isUserUploaded',
             'post_url',
             'likes',
             'shares',

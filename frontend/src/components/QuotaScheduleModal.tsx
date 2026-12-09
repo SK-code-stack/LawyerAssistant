@@ -97,9 +97,9 @@ export const QuotaScheduleModal: React.FC<QuotaScheduleModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pointer-events-none"
+            className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto pointer-events-none"
           >
-            <div className="w-full max-w-lg bg-[#111A2E] border border-[#E0A93B]/40 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.8)] overflow-hidden pointer-events-auto relative">
+            <div className="w-full max-w-lg max-h-[92dvh] flex flex-col bg-[#111A2E] border border-[#E0A93B]/40 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.8)] overflow-hidden pointer-events-auto relative">
               <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#E0A93B] to-transparent opacity-80" />
 
               {/* Header Alert */}
@@ -129,7 +129,7 @@ export const QuotaScheduleModal: React.FC<QuotaScheduleModalProps> = ({
 
               {/* Form */}
               <form onSubmit={handleSaveSchedule}>
-                <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+                <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                   <div className="bg-[#0A1020] border border-white/[0.08] rounded-xl p-3 space-y-1">
                     <span className="text-[10px] uppercase tracking-wider font-semibold text-[#C8A24A]">
                       Save &amp; Schedule This Prompt for a Future Date?

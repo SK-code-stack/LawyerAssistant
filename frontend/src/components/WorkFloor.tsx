@@ -35,7 +35,11 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
     const pollInterval = setInterval(async () => {
       if (job.id && !isCompleted) {
         const liveStatus = await api.getJobStatus(job.id);
-        if (liveStatus?.status === 'completed' && !isCompleted) {
+        if (
+          liveStatus?.status === 'completed' &&
+          (liveStatus.mediaType !== 'video' || Boolean(liveStatus.mediaUrl)) &&
+          !isCompleted
+        ) {
           isCompleted = true;
           setProgress(100);
           setSecondsRemaining(0);

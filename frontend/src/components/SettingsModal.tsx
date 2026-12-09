@@ -187,9 +187,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pointer-events-none"
+            className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto pointer-events-none"
           >
-            <div className="w-full max-w-lg bg-[#111A2E] border border-white/[0.1] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.75)] overflow-hidden pointer-events-auto relative">
+            <div className="w-full max-w-lg max-h-[92dvh] flex flex-col bg-[#111A2E] border border-white/[0.1] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.75)] overflow-hidden pointer-events-auto relative">
               <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#C8A24A] to-transparent opacity-70" />
 
               {/* Header */}
@@ -255,7 +255,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               {/* Body */}
               {activeTab === 'outro' ? (
                 <>
-                  <div className="p-5 space-y-4 max-h-[68vh] overflow-y-auto">
+                  <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                     <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
                       <div className="font-semibold text-[#DFBE6E]">Recommended Card Size</div>
                       <div>1080 × 1920 px · 9:16 Vertical · PNG or JPG (under 5 MB)</div>
@@ -352,7 +352,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 </>
               ) : (
                 <form onSubmit={handleSaveMeta}>
-                  <div className="p-5 space-y-4 max-h-[68vh] overflow-y-auto">
+                  <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                     <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8]">
                       Update your Facebook Page & Instagram credentials here whenever your Meta access token expires.
                     </div>

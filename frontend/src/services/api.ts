@@ -45,13 +45,23 @@ export const api = {
   /**
    * Sends voice or typed command to backend for intelligent intent parsing & quota check.
    */
-  async submitCommand(commandText: string): Promise<SocialJob> {
+  async submitCommand(commandText: string, mediaFile?: File | null): Promise<SocialJob> {
     try {
-      const resp = await fetch(`${BASE_URL}/api/commands/parse/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: commandText }),
-      });
+      const resp = mediaFile
+        ? await (() => {
+            const formData = new FormData();
+            formData.append('command', commandText);
+            formData.append('file', mediaFile);
+            return fetch(`${BASE_URL}/api/commands/parse/`, {
+              method: 'POST',
+              body: formData,
+            });
+          })()
+        : await fetch(`${BASE_URL}/api/commands/parse/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: commandText }),
+          });
 
       if (resp.status === 409) {
         const data = await resp.json();
@@ -90,6 +100,7 @@ export const api = {
       duration?: number;
       audioLanguage?: AudioLanguage;
       schedule: ScheduleChoice;
+      customDate?: string;
       customTime?: string;
     }
   ): Promise<SocialJob> {
@@ -130,6 +141,23 @@ export const api = {
       console.warn('Status poll warning:', err);
     }
     return null;
+  },
+
+  /**
+   * Uploads a browser-stitched MP4 (video + 3s Chambers Outro Card) to Supabase via backend.
+   */
+  async uploadStitchedVideo(jobId: string, videoBlob: Blob): Promise<SocialJob> {
+    const formData = new FormData();
+    formData.append('file', videoBlob, `reel_${jobId}_stitched.mp4`);
+    const resp = await fetch(`${BASE_URL}/api/jobs/${jobId}/media/`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!resp.ok) {
+      const errData = await safeJson(resp).catch(() => ({}));
+      throw new Error(errData?.error || `Failed to upload stitched video (HTTP ${resp.status}).`);
+    }
+    return await resp.json();
   },
 
   /**
@@ -324,10 +352,36 @@ export const api = {
       body: JSON.stringify(payload),
     });
     const data = await safeJson(resp);
+    if (resp.status === 429) {
+      throw new QuotaExceededError(data.message || 'Daily slot is already booked.', data.usage_info);
+    }
     if (!resp.ok) {
-      throw new Error(data.error || 'Failed to schedule pending post.');
+      throw new Error(data.error || data.message || 'Failed to schedule pending post.');
     }
     return data;
+  },
+
+  async deleteJob(jobId: string): Promise<{ deleted: boolean; id: string }> {
+    const resp = await fetch(`${BASE_URL}/api/jobs/${jobId}/`, {
+      method: 'DELETE',
+    });
+    const data = await safeJson(resp).catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to delete scheduled job.');
+    }
+    return data;
+  },
+
+  async processScheduledJobs(): Promise<{ processed: Array<{ id: string; status: string }>; count: number }> {
+    try {
+      const resp = await fetch(`${BASE_URL}/api/jobs/process-scheduled/`, {
+        method: 'POST',
+      });
+      if (!resp.ok) return { processed: [], count: 0 };
+      return await resp.json();
+    } catch {
+      return { processed: [], count: 0 };
+    }
   },
 };
 

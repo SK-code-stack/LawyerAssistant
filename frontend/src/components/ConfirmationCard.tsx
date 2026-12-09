@@ -11,6 +11,7 @@ interface ConfirmationCardProps {
   initialDuration?: number;
   initialAudioLanguage?: AudioLanguage;
   initialSchedule: ScheduleChoice;
+  isUserUploaded?: boolean;
   outroAddsExtra?: boolean;
   isMuted?: boolean;
   onToggleMute?: () => void;
@@ -21,6 +22,7 @@ interface ConfirmationCardProps {
     duration?: number;
     audioLanguage?: AudioLanguage;
     schedule: ScheduleChoice;
+    customDate?: string;
     customTime?: string;
   }) => void;
   onChange: () => void;
@@ -35,6 +37,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialDuration = 10,
   initialAudioLanguage = 'english',
   initialSchedule,
+  isUserUploaded = false,
   outroAddsExtra = true,
   isMuted = false,
   onToggleMute,
@@ -48,6 +51,11 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   const [duration, setDuration] = useState<number>(initialDuration);
   const [audioLanguage, setAudioLanguage] = useState<AudioLanguage>(initialAudioLanguage);
   const [schedule, setSchedule] = useState<ScheduleChoice>(initialSchedule);
+  const [customDate, setCustomDate] = useState(() => {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(now);
+    return parts; // YYYY-MM-DD
+  });
   const [customTime, setCustomTime] = useState('18:00');
 
   const handleApprove = () => {
@@ -58,6 +66,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
       duration: format === 'post' ? undefined : duration,
       audioLanguage: format === 'post' ? undefined : audioLanguage,
       schedule,
+      customDate: schedule === 'pick_time' ? customDate : undefined,
       customTime: schedule === 'pick_time' ? customTime : undefined,
     });
   };
@@ -152,40 +161,46 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
             </div>
           </div>
 
-          {/* 2. What: Segmented Control */}
-          <div>
-            <label className="block text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] mb-2">
-              What format
-            </label>
-            <div className="grid grid-cols-3 gap-2 bg-[#0A1020] p-1.5 rounded-xl border border-white/[0.06]">
-              {(
-                [
-                  { id: 'post', label: 'Post' },
-                  { id: 'reel', label: 'Reel' },
-                  { id: 'both', label: 'Both' },
-                ] as const
-              ).map((item) => {
-                const isActive = format === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setFormat(item.id)}
-                    className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[44px] flex items-center justify-center space-x-1.5 ${
-                      isActive
-                        ? 'bg-[#16223A] text-[#C8A24A] shadow-[0_0_12px_rgba(200,162,74,0.18)] border border-[#C8A24A]/40'
-                        : 'text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/[0.03]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+          {/* 2. What: Segmented Control (or Custom Uploaded Media Notice) */}
+          {isUserUploaded ? (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#3FB68B]/10 border border-[#3FB68B]/30 text-xs text-[#3FB68B] font-medium">
+              Custom Uploaded {format === 'post' ? 'Image' : 'Video'} · AI will generate caption &amp; hashtags only (0 AI daily quota used).
             </div>
-          </div>
+          ) : (
+            <div>
+              <label className="block text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] mb-2">
+                What format
+              </label>
+              <div className="grid grid-cols-3 gap-2 bg-[#0A1020] p-1.5 rounded-xl border border-white/[0.06]">
+                {(
+                  [
+                    { id: 'post', label: 'Post' },
+                    { id: 'reel', label: 'Reel' },
+                    { id: 'both', label: 'Both' },
+                  ] as const
+                ).map((item) => {
+                  const isActive = format === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setFormat(item.id)}
+                      className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-medium transition-all min-h-[44px] flex items-center justify-center space-x-1.5 ${
+                        isActive
+                          ? 'bg-[#16223A] text-[#C8A24A] shadow-[0_0_12px_rgba(200,162,74,0.18)] border border-[#C8A24A]/40'
+                          : 'text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 2b. Reel Duration & Audio Language Control (10s to 90s, default 10s) */}
-          {(format === 'reel' || format === 'both') && (
+          {!isUserUploaded && (format === 'reel' || format === 'both') && (
             <div className="bg-[#0A1020] p-3 sm:p-3.5 rounded-xl border border-white/[0.06] space-y-3">
               {/* Audio Language Selector (Urdu / English) */}
               <div className="space-y-1.5">
@@ -324,18 +339,31 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
               })}
             </div>
 
-            {/* Custom Time Picker if Pick Time is active */}
+            {/* Custom Date & Time Picker if Pick Time is active */}
             {schedule === 'pick_time' && (
-              <div className="mt-3 flex items-center space-x-3 bg-[#0A1020] p-3 rounded-xl border border-white/[0.08]">
-                <Clock className="w-4 h-4 text-[#C8A24A]" />
-                <span className="text-xs text-[#9AA4B8]">Select Lahore Time:</span>
+              <div className="mt-3 flex flex-wrap items-center gap-2.5 bg-[#0A1020] p-3 rounded-xl border border-white/[0.08]">
+                <Clock className="w-4 h-4 text-[#C8A24A] shrink-0" />
+                <span className="text-xs text-[#9AA4B8]">Lahore Date & Time:</span>
+                <input
+                  type="date"
+                  value={customDate}
+                  min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date())}
+                  onChange={(e) => setCustomDate(e.target.value)}
+                  className="bg-[#16223A] text-[#F3EEE3] text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border border-white/10 focus:outline-none focus:border-[#C8A24A]"
+                />
                 <input
                   type="time"
                   value={customTime}
                   onChange={(e) => setCustomTime(e.target.value)}
-                  className="bg-[#16223A] text-[#F3EEE3] text-sm px-3 py-1.5 rounded-lg border border-white/10 focus:outline-none focus:border-[#C8A24A]"
+                  className="bg-[#16223A] text-[#F3EEE3] text-xs sm:text-sm px-2.5 py-1.5 rounded-lg border border-white/10 focus:outline-none focus:border-[#C8A24A]"
                 />
               </div>
+            )}
+
+            {schedule !== 'now' && (
+              <p className="mt-2 text-[11px] text-[#DFBE6E]/90 bg-[#C8A24A]/10 border border-[#C8A24A]/25 rounded-lg px-3 py-2">
+                Once you approve this schedule, the reel will be generated and published automatically at the scheduled time without further approval.
+              </p>
             )}
           </div>
         </div>
@@ -354,7 +382,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
             onClick={handleApprove}
             className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-[#0A1020] bg-[#C8A24A] hover:bg-[#DFBE6E] shadow-[0_0_20px_rgba(200,162,74,0.35)] transition-all min-h-[44px] flex items-center justify-center space-x-2 group focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
           >
-            <span>Approve</span>
+            <span>{schedule === 'now' ? 'Approve' : 'Approve Schedule'}</span>
             <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
           </button>
         </div>
