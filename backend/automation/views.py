@@ -506,31 +506,41 @@ class HistoryListView(APIView):
         SocialJob.objects.filter(job_code__in=['HIST-101', 'HIST-102', 'HIST-103', 'HIST-104']).delete()
         SocialJob.objects.filter(Q(created_at__lt=cutoff) | Q(published_at__lt=cutoff)).delete()
 
-        try:
-            MetaService.sync_recent_meta_posts(limit=10)
-        except Exception as e:
-            print(f"Meta history import notice: {e}")
+        force_sync = request.query_params.get('sync') == '1'
+        sync_cutoff = timezone.now() - timedelta(minutes=10)
+        latest_pub = SocialJob.objects.filter(status='published').order_by('-updated_at').first()
+        should_sync_meta = force_sync or (latest_pub is not None and latest_pub.updated_at <= sync_cutoff)
+
+        # Finalize any in-flight Instagram Reel containers
+        for pending_ig_job in SocialJob.objects.filter(status='processing', ig_container_id__isnull=False).exclude(ig_container_id='')[:3]:
+            try:
+                MetaService.check_and_publish_ig_container(pending_ig_job)
+            except Exception:
+                pass
+
+        if should_sync_meta:
+            try:
+                MetaService.sync_recent_meta_posts(limit=10)
+            except Exception as e:
+                print(f"Meta history import notice: {e}")
+
+            try:
+                MetaService.backfill_published_urls(limit=10)
+            except Exception as e:
+                print(f"History link backfill notice: {e}")
+
+            published_jobs = SocialJob.objects.filter(status='published').order_by('-published_at')[:5]
+            for pub_job in published_jobs:
+                if force_sync or pub_job.updated_at <= sync_cutoff:
+                    try:
+                        MetaService.sync_job_engagement(pub_job)
+                    except Exception:
+                        pass
 
         try:
             MetaService.cleanup_expired_published_reels(retention_days=3)
         except Exception as e:
             print(f"Reel cleanup notice: {e}")
-
-        try:
-            MetaService.backfill_published_urls(limit=20)
-        except Exception as e:
-            print(f"History link backfill notice: {e}")
-
-        # Sync engagement for recent published jobs (throttled to every 30s unless ?sync=1)
-        force_sync = request.query_params.get('sync') == '1'
-        sync_cutoff = timezone.now() - timedelta(seconds=30)
-        published_jobs = SocialJob.objects.filter(status='published').order_by('-published_at')[:15]
-        for pub_job in published_jobs:
-            if force_sync or pub_job.updated_at <= sync_cutoff:
-                try:
-                    MetaService.sync_job_engagement(pub_job)
-                except Exception:
-                    pass
 
         jobs = SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50]
         serializer = HistoryRecordSerializer(jobs, many=True)

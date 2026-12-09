@@ -176,9 +176,9 @@ export const api = {
 
       const data = await safeJson(resp);
       if (resp.ok && data.pending_ig) {
-        // Poll Instagram container status without holding a single request open >10s on Vercel
-        for (let attempt = 0; attempt < 40; attempt++) {
-          await new Promise((r) => setTimeout(r, 3000));
+        // Poll Instagram container status every 5s without holding a single request open >10s on Vercel
+        for (let attempt = 0; attempt < 24; attempt++) {
+          await new Promise((r) => setTimeout(r, 5000));
           const stResp = await fetch(`${BASE_URL}/api/jobs/${jobId}/publish-status/`);
           if (!stResp.ok) continue;
           const stData = await safeJson(stResp).catch(() => null);

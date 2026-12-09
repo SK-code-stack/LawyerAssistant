@@ -297,6 +297,14 @@ class MetaService:
                 timeout=10,
             )
             st_json = st_resp.json() if st_resp.content else {}
+            err_obj = st_json.get('error') if isinstance(st_json, dict) else None
+            if st_resp.status_code == 403 or (isinstance(err_obj, dict) and err_obj.get('code') in (4, 17, 32, 613)):
+                err_msg = 'Meta API hourly rate limit reached. Please wait a few minutes and tap Retry.'
+                if job.status != 'published':
+                    job.status = 'failed'
+                job.error_message = f"Instagram: {err_msg}"
+                job.save()
+                return {'done': True, 'success': False, 'error': err_msg}
             st_code = st_json.get('status_code')
         except Exception:
             return {'done': False, 'status': 'IN_PROGRESS'}
@@ -959,6 +967,14 @@ class MetaService:
                 timeout=10,
             )
             st_json = st_resp.json() if st_resp.content else {}
+            err_obj = st_json.get('error') if isinstance(st_json, dict) else None
+            if st_resp.status_code == 403 or (isinstance(err_obj, dict) and err_obj.get('code') in (4, 17, 32, 613)):
+                err_msg = 'Meta API hourly rate limit reached. Please wait a few minutes and tap Retry.'
+                if job.status != 'published':
+                    job.status = 'failed'
+                job.error_message = f"Instagram: {err_msg}"
+                job.save()
+                return {'done': True, 'success': False, 'error': err_msg}
             st_code = st_json.get('status_code')
         except Exception:
             return {'done': False, 'status': 'IN_PROGRESS'}
