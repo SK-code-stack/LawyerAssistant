@@ -57,13 +57,16 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
 
     const progressInterval = setInterval(() => {
       const elapsed = Date.now() - startTime;
-      // If backend already completed (e.g. post graphic or fallback), allow 100%; otherwise hold at 90% until backend finishes
-      const maxPct = job.status === 'processing' ? 90 : 100;
+      const isAlreadyReady =
+        job.status === 'completed' &&
+        (job.mediaType !== 'video' || Boolean(job.mediaUrl));
+      // Hold at 90% until backend confirms generation is completed with media ready
+      const maxPct = isAlreadyReady ? 100 : 90;
       const pct = Math.min(maxPct, Math.round((elapsed / duration) * maxPct));
       setProgress(pct);
 
       const remaining = Math.max(0, Math.ceil((duration - elapsed) / 1000));
-      setSecondsRemaining(job.status === 'processing' && pct >= 90 ? 5 : remaining);
+      setSecondsRemaining(!isAlreadyReady && pct >= 90 ? 5 : remaining);
 
       // Determine active agent based on progress
       const currentIdx = Math.min(
@@ -72,7 +75,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
       );
       setActiveAgentIndex(currentIdx);
 
-      if (job.status !== 'processing' && pct >= 100 && !isCompleted) {
+      if (isAlreadyReady && pct >= 100 && !isCompleted) {
         isCompleted = true;
         clearInterval(progressInterval);
         clearInterval(pollInterval);
