@@ -216,6 +216,7 @@ class SocialJob(models.Model):
     raw_prompt_video_url = models.TextField(blank=True, null=True, help_text="Veo 7-second prompt video before bumper stitching")
     media_deleted_at = models.DateTimeField(blank=True, null=True, help_text="Set when reel video is purged from Supabase after 3 days")
     operation_id = models.CharField(max_length=255, blank=True, null=True, help_text="Google GenAI async operation ID for Veo")
+    ig_container_id = models.CharField(max_length=128, blank=True, null=True, help_text="Pending Instagram Reels container ID")
 
     error_message = models.TextField(blank=True, null=True)
     client_ip = models.GenericIPAddressField(blank=True, null=True)

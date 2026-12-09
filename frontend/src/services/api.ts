@@ -175,6 +175,37 @@ export const api = {
       });
 
       const data = await safeJson(resp);
+      if (resp.ok && data.pending_ig) {
+        // Poll Instagram container status without holding a single request open >10s on Vercel
+        for (let attempt = 0; attempt < 40; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const stResp = await fetch(`${BASE_URL}/api/jobs/${jobId}/publish-status/`);
+          if (!stResp.ok) continue;
+          const stData = await safeJson(stResp).catch(() => null);
+          if (stData?.done) {
+            if (stData.success) {
+              return {
+                success: true,
+                url: stData.url || data.url || 'https://instagram.com/rana_shujaa_farooq_adv',
+                time: stData.published_at || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              };
+            }
+            return {
+              success: false,
+              url: '',
+              time: '',
+              error: stData.error || 'Instagram could not publish your video. Please try again.',
+            };
+          }
+        }
+        return {
+          success: false,
+          url: '',
+          time: '',
+          error: 'Instagram is still processing your video. Please check History shortly.',
+        };
+      }
+
       if (resp.ok && data.success) {
         return {
           success: true,

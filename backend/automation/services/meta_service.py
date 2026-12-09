@@ -54,7 +54,7 @@ class MetaService:
         return access_token
 
     @classmethod
-    def publish_job(cls, job: SocialJob) -> dict:
+    def publish_job(cls, job: SocialJob, async_ig: bool = False) -> dict:
         """
         Publishes the generated content (image or reel) to Facebook and/or Instagram.
         Uses 100% free Meta Graph API developer endpoints.
@@ -106,8 +106,21 @@ class MetaService:
 
         # 2. Publish to Instagram Business/Creator Account
         if job.platform in ['instagram', 'both']:
-            ig_res = cls._publish_to_instagram(ig_user_id, page_token, job, full_caption)
+            ig_res = cls._publish_to_instagram(ig_user_id, page_token, job, full_caption, async_ig=async_ig)
             results['instagram'] = ig_res
+            if ig_res.get('pending_ig'):
+                results['pending_ig'] = True
+                results['ig_container_id'] = ig_res.get('ig_container_id')
+                results['success'] = True
+                job.ig_container_id = ig_res.get('ig_container_id')
+                if any(platform_outcomes):
+                    job.status = 'published'
+                    job.published_at = timezone.now()
+                    job.post_url = results['post_url']
+                else:
+                    job.status = 'processing'
+                job.save()
+                return results
             platform_outcomes.append(bool(ig_res.get('success')))
             if ig_res.get('success'):
                 # Prefer Instagram URL if published to Instagram
@@ -257,6 +270,109 @@ class MetaService:
                 }
         except Exception as e:
             return {'success': False, 'error': str(e)}
+
+    @classmethod
+    def check_and_publish_ig_container(cls, job: SocialJob) -> dict:
+        """
+        Single non-blocking check for a pending Instagram container.
+        If FINISHED, calls media_publish immediately (<2s, Vercel-safe).
+        """
+        creation_id = (job.ig_container_id or '').strip()
+        if not creation_id:
+            return {
+                'done': True,
+                'success': job.status == 'published',
+                'url': job.post_url,
+                'error': job.error_message,
+            }
+
+        _, access_token, ig_user_id = cls._get_credentials()
+        if not access_token or not ig_user_id:
+            return {'done': True, 'success': False, 'error': 'Instagram credentials are missing.'}
+
+        try:
+            st_resp = requests.get(
+                f"{cls.BASE_URL}/{creation_id}",
+                params={'fields': 'status_code,status', 'access_token': access_token},
+                timeout=10,
+            )
+            st_json = st_resp.json() if st_resp.content else {}
+            st_code = st_json.get('status_code')
+        except Exception:
+            return {'done': False, 'status': 'IN_PROGRESS'}
+
+        if st_code in ('IN_PROGRESS', None, ''):
+            return {'done': False, 'status': st_code or 'IN_PROGRESS'}
+
+        if st_code in ('ERROR', 'EXPIRED'):
+            err_msg = 'Instagram could not process this video. Please try again.'
+            PublishingLog.objects.create(
+                job=job,
+                platform='instagram',
+                status='failed',
+                response_payload=st_json,
+                error_message=err_msg,
+            )
+            job.ig_container_id = None
+            if job.status != 'published':
+                job.status = 'failed'
+            job.error_message = f"Instagram: {err_msg}"
+            job.save()
+            return {'done': True, 'success': False, 'error': err_msg}
+
+        if st_code == 'FINISHED':
+            p_resp = requests.post(
+                f"{cls.BASE_URL}/{ig_user_id}/media_publish",
+                data={'creation_id': creation_id, 'access_token': access_token},
+                timeout=15,
+            )
+            p_json = p_resp.json() if p_resp.content else {}
+            if p_resp.status_code in [200, 201]:
+                published_id = p_json.get('id', creation_id)
+                permalink = f"https://instagram.com/p/{creation_id}/"
+                try:
+                    pm_resp = requests.get(
+                        f"{cls.BASE_URL}/{published_id}",
+                        params={'fields': 'permalink', 'access_token': access_token},
+                        timeout=10,
+                    )
+                    if pm_resp.ok:
+                        permalink = pm_resp.json().get('permalink', permalink)
+                except Exception:
+                    pass
+
+                ig_res = {'success': True, 'post_id': published_id, 'url': permalink, 'payload': p_json}
+                PublishingLog.objects.create(
+                    job=job,
+                    platform='instagram',
+                    meta_post_id=published_id,
+                    status='success',
+                    response_payload=ig_res,
+                )
+                job.ig_container_id = None
+                job.status = 'published'
+                job.published_at = job.published_at or timezone.now()
+                job.post_url = permalink
+                job.error_message = None
+                job.save()
+                return {'done': True, 'success': True, 'url': permalink}
+
+            err_msg = p_json.get('error', {}).get('message', 'Failed to publish Instagram video.')
+            PublishingLog.objects.create(
+                job=job,
+                platform='instagram',
+                status='failed',
+                response_payload=p_json,
+                error_message=err_msg,
+            )
+            job.ig_container_id = None
+            if job.status != 'published':
+                job.status = 'failed'
+            job.error_message = f"Instagram: {err_msg}"
+            job.save()
+            return {'done': True, 'success': False, 'error': err_msg}
+
+        return {'done': False, 'status': st_code}
 
     @classmethod
     def _get_credentials(cls) -> tuple[str, str, str]:
@@ -678,7 +794,7 @@ class MetaService:
         return False, {'error': 'Timed out waiting for Instagram container processing', 'last_status': last_payload}
 
     @classmethod
-    def _publish_to_instagram(cls, ig_user_id: str, access_token: str, job: SocialJob, caption: str) -> dict:
+    def _publish_to_instagram(cls, ig_user_id: str, access_token: str, job: SocialJob, caption: str, async_ig: bool = False) -> dict:
         if not (ig_user_id and access_token):
             return {
                 'success': True,
@@ -747,13 +863,38 @@ class MetaService:
 
             # Step 2: Poll container status until FINISHED for video/reels
             if is_video:
-                ready, status_payload = cls._wait_for_ig_container(creation_id, access_token)
-                if not ready:
-                    return {
-                        'success': False,
-                        'error': 'Instagram is still processing your video. Please wait a moment and try again.',
-                        'payload': status_payload,
-                    }
+                if async_ig:
+                    try:
+                        st_resp = requests.get(
+                            f"{cls.BASE_URL}/{creation_id}",
+                            params={'fields': 'status_code,status', 'access_token': access_token},
+                            timeout=10,
+                        )
+                        st_json = st_resp.json() if st_resp.ok else {}
+                    except Exception:
+                        st_json = {}
+                    st_code = st_json.get('status_code')
+                    if st_code in ('ERROR', 'EXPIRED'):
+                        return {
+                            'success': False,
+                            'error': 'Instagram could not process this video. Please try again.',
+                            'payload': st_json,
+                        }
+                    if st_code != 'FINISHED':
+                        return {
+                            'success': True,
+                            'pending_ig': True,
+                            'ig_container_id': creation_id,
+                            'payload': st_json,
+                        }
+                else:
+                    ready, status_payload = cls._wait_for_ig_container(creation_id, access_token)
+                    if not ready:
+                        return {
+                            'success': False,
+                            'error': 'Instagram is still processing your video. Please wait a moment and try again.',
+                            'payload': status_payload,
+                        }
 
             # Step 3: Publish Container
             publish_endpoint = f"{cls.BASE_URL}/{ig_user_id}/media_publish"
@@ -791,6 +932,109 @@ class MetaService:
                 }
         except Exception as e:
             return {'success': False, 'error': str(e)}
+
+    @classmethod
+    def check_and_publish_ig_container(cls, job: SocialJob) -> dict:
+        """
+        Single non-blocking check for a pending Instagram container.
+        If FINISHED, calls media_publish immediately (<2s, Vercel-safe).
+        """
+        creation_id = (job.ig_container_id or '').strip()
+        if not creation_id:
+            return {
+                'done': True,
+                'success': job.status == 'published',
+                'url': job.post_url,
+                'error': job.error_message,
+            }
+
+        _, access_token, ig_user_id = cls._get_credentials()
+        if not access_token or not ig_user_id:
+            return {'done': True, 'success': False, 'error': 'Instagram credentials are missing.'}
+
+        try:
+            st_resp = requests.get(
+                f"{cls.BASE_URL}/{creation_id}",
+                params={'fields': 'status_code,status', 'access_token': access_token},
+                timeout=10,
+            )
+            st_json = st_resp.json() if st_resp.content else {}
+            st_code = st_json.get('status_code')
+        except Exception:
+            return {'done': False, 'status': 'IN_PROGRESS'}
+
+        if st_code in ('IN_PROGRESS', None, ''):
+            return {'done': False, 'status': st_code or 'IN_PROGRESS'}
+
+        if st_code in ('ERROR', 'EXPIRED'):
+            err_msg = 'Instagram could not process this video. Please try again.'
+            PublishingLog.objects.create(
+                job=job,
+                platform='instagram',
+                status='failed',
+                response_payload=st_json,
+                error_message=err_msg,
+            )
+            job.ig_container_id = None
+            if job.status != 'published':
+                job.status = 'failed'
+            job.error_message = f"Instagram: {err_msg}"
+            job.save()
+            return {'done': True, 'success': False, 'error': err_msg}
+
+        if st_code == 'FINISHED':
+            p_resp = requests.post(
+                f"{cls.BASE_URL}/{ig_user_id}/media_publish",
+                data={'creation_id': creation_id, 'access_token': access_token},
+                timeout=15,
+            )
+            p_json = p_resp.json() if p_resp.content else {}
+            if p_resp.status_code in [200, 201]:
+                published_id = p_json.get('id', creation_id)
+                permalink = f"https://instagram.com/p/{creation_id}/"
+                try:
+                    pm_resp = requests.get(
+                        f"{cls.BASE_URL}/{published_id}",
+                        params={'fields': 'permalink', 'access_token': access_token},
+                        timeout=10,
+                    )
+                    if pm_resp.ok:
+                        permalink = pm_resp.json().get('permalink', permalink)
+                except Exception:
+                    pass
+
+                ig_res = {'success': True, 'post_id': published_id, 'url': permalink, 'payload': p_json}
+                PublishingLog.objects.create(
+                    job=job,
+                    platform='instagram',
+                    meta_post_id=published_id,
+                    status='success',
+                    response_payload=ig_res,
+                )
+                job.ig_container_id = None
+                job.status = 'published'
+                job.published_at = job.published_at or timezone.now()
+                job.post_url = permalink
+                job.error_message = None
+                job.save()
+                return {'done': True, 'success': True, 'url': permalink}
+
+            err_msg = p_json.get('error', {}).get('message', 'Failed to publish Instagram video.')
+            PublishingLog.objects.create(
+                job=job,
+                platform='instagram',
+                status='failed',
+                response_payload=p_json,
+                error_message=err_msg,
+            )
+            job.ig_container_id = None
+            if job.status != 'published':
+                job.status = 'failed'
+            job.error_message = f"Instagram: {err_msg}"
+            job.save()
+            return {'done': True, 'success': False, 'error': err_msg}
+
+        return {'done': False, 'status': st_code}
 
     @classmethod
     def _get_credentials(cls) -> tuple[str, str, str]:

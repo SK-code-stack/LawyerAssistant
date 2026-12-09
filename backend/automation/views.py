@@ -455,19 +455,39 @@ class PublishJobView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        pub_result = MetaService.publish_job(job)
+        pub_result = MetaService.publish_job(job, async_ig=True)
         serializer = SocialJobSerializer(job)
         is_success = bool(pub_result.get('success'))
         resp_status = status.HTTP_200_OK if is_success else status.HTTP_502_BAD_GATEWAY
 
         return Response({
             "success": is_success,
+            "pending_ig": bool(pub_result.get('pending_ig')),
+            "ig_container_id": pub_result.get('ig_container_id'),
             "url": pub_result.get('post_url'),
             "facebook": pub_result.get('facebook'),
             "instagram": pub_result.get('instagram'),
             "job": serializer.data,
             "published_at": timezone.now().strftime("%I:%M %p"),
         }, status=resp_status)
+
+
+class PublishStatusView(APIView):
+    """
+    GET /api/jobs/<job_id>/publish-status/
+    Non-blocking poll endpoint for pending Instagram Reel container processing.
+    """
+    def get(self, request, job_identifier):
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        res = MetaService.check_and_publish_ig_container(job)
+        return Response({
+            **res,
+            "job": SocialJobSerializer(job).data,
+            "published_at": timezone.now().strftime("%I:%M %p"),
+        }, status=status.HTTP_200_OK)
 
 
 class HistoryListView(APIView):
