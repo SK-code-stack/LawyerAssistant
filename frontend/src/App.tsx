@@ -33,6 +33,7 @@ export function App() {
   const [orbState, setOrbState] = useState<OrbState>('idle');
   const [micVolume, setMicVolume] = useState<number>(0);
   const [transcript, setTranscript] = useState<string>('');
+  const [selectedMediaFile, setSelectedMediaFile] = useState<File | null>(null);
   const [isSilentWarning, setIsSilentWarning] = useState<boolean>(false);
   const [languageMode, setLanguageMode] = useState<LanguageMode>('auto');
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -185,12 +186,16 @@ export function App() {
 
     // If microphone didn't capture or was muted, gracefully use default legal reel prompt
     if (!commandText) {
-      commandText = 'Instagram aur Facebook dono pe aik reel banao khula pe';
+      commandText = selectedMediaFile
+        ? `Create caption and hashtags for ${selectedMediaFile.name}`
+        : 'Instagram aur Facebook dono pe aik reel banao khula pe';
       setTranscript(commandText);
     }
 
-    await processCommandText(commandText);
-  }, [transcript]);
+    const fileToSend = selectedMediaFile;
+    setSelectedMediaFile(null);
+    await processCommandText(commandText, fileToSend);
+  }, [transcript, selectedMediaFile]);
 
   const handleCancelListening = useCallback(() => {
     cancelListening();
@@ -620,6 +625,8 @@ export function App() {
         orbState={orbState}
         languageMode={languageMode}
         hasActiveJob={hasActiveJob}
+        selectedFile={selectedMediaFile}
+        onSelectFile={setSelectedMediaFile}
         onLanguageChange={handleLanguageChange}
         onStartListening={handleStartListening}
         onSubmitListening={handleSubmitListening}

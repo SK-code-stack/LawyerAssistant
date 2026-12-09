@@ -7,6 +7,8 @@ interface CommandBarProps {
   orbState: OrbState;
   languageMode: LanguageMode;
   hasActiveJob?: boolean;
+  selectedFile: File | null;
+  onSelectFile: (file: File | null) => void;
   onLanguageChange: (mode: LanguageMode) => void;
   onStartListening: () => void;
   onSubmitListening: () => void;
@@ -18,6 +20,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   orbState,
   languageMode,
   hasActiveJob = false,
+  selectedFile,
+  onSelectFile,
   onLanguageChange,
   onStartListening,
   onSubmitListening,
@@ -26,7 +30,6 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 }) => {
   const [textInput, setTextInput] = useState('');
   const [showDropBox, setShowDropBox] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -35,7 +38,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 
   const handleFileSelect = (file: File | null | undefined) => {
     if (!file) return;
-    setSelectedFile(file);
+    onSelectFile(file);
     setShowDropBox(false);
   };
 
@@ -45,7 +48,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     const prompt = textInput.trim() || `Create caption and hashtags for ${selectedFile?.name || 'uploaded media'}`;
     onSubmitTextCommand(prompt, selectedFile);
     setTextInput('');
-    setSelectedFile(null);
+    onSelectFile(null);
     setShowDropBox(false);
   };
 
@@ -184,7 +187,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setSelectedFile(null)}
+              onClick={() => onSelectFile(null)}
               className="text-[#9AA4B8] hover:text-rose-400 p-0.5 shrink-0"
               aria-label="Remove attached media"
             >
@@ -210,32 +213,20 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           >
             <Plus className="w-5 h-5" />
           </button>
-          {/* Language Mode Selector Dropdown/Toggle */}
+          {/* Compact Language Mode Dropdown */}
           <div className="relative shrink-0">
-            <div className="flex items-center bg-[#111A2E] border border-white/[0.08] rounded-xl p-1 text-xs">
-              <Globe className="w-3.5 h-3.5 text-[#C8A24A] ml-2 mr-1 hidden sm:inline" />
-              {(
-                [
-                  { id: 'auto', label: 'Auto' },
-                  { id: 'urdu', label: 'اردو' },
-                  { id: 'english', label: 'EN' },
-                ] as const
-              ).map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => onLanguageChange(mode.id)}
-                  title={mode.id === 'urdu' ? 'Urdu Voice Recognition (ur-PK)' : mode.id === 'english' ? 'English Voice Recognition' : 'Auto Detect'}
-                  className={`px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                    languageMode === mode.id
-                      ? 'bg-[#16223A] text-[#C8A24A] font-semibold border border-[#C8A24A]/30'
-                      : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
+            <select
+              value={languageMode}
+              onChange={(e) => onLanguageChange(e.target.value as LanguageMode)}
+              disabled={isListening || isBusy}
+              aria-label="Voice recognition language"
+              title="Voice recognition language"
+              className="bg-[#111A2E] border border-white/[0.08] focus:border-[#C8A24A]/60 text-[#C8A24A] text-[11px] font-semibold rounded-xl px-2 py-2.5 sm:px-2.5 focus:outline-none cursor-pointer disabled:opacity-50"
+            >
+              <option value="auto">Auto</option>
+              <option value="urdu">اردو</option>
+              <option value="english">EN</option>
+            </select>
           </div>
 
           {/* Text Input Field */}
@@ -282,30 +273,32 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   <Send className="w-5 h-5" />
                 </button>
               </>
-            ) : textInput.trim() || selectedFile ? (
-              /* When user typed text, big button becomes gold SEND */
-              <button
-                type="button"
-                onClick={handleTextSubmit}
-                disabled={isBusy}
-                aria-label="Submit typed command"
-                className="w-12 h-12 rounded-xl bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all font-semibold focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-                title="Send command"
-              >
-                <Send className="w-5 h-5" />
-              </button>
             ) : (
-              /* Idle state: primary mic button */
-              <button
-                type="button"
-                onClick={onStartListening}
-                disabled={isBusy}
-                aria-label="Start voice command recording"
-                className="w-12 h-12 rounded-xl bg-[#16223A] border border-[#C8A24A]/40 hover:border-[#C8A24A] text-[#C8A24A] hover:bg-[#C8A24A]/10 flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.15)] transition-all disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-                title="Tap to speak"
-              >
-                <Mic className="w-5 h-5" />
-              </button>
+              <>
+                {/* Always keep Mic available so user can speak instead of typing */}
+                <button
+                  type="button"
+                  onClick={onStartListening}
+                  disabled={isBusy}
+                  aria-label="Start voice command recording"
+                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#16223A] border border-[#C8A24A]/40 hover:border-[#C8A24A] text-[#C8A24A] hover:bg-[#C8A24A]/10 flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.15)] transition-all disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
+                  title={selectedFile ? 'Tap to speak description for your uploaded media' : 'Tap to speak'}
+                >
+                  <Mic className="w-5 h-5" />
+                </button>
+                {(textInput.trim() || selectedFile) && (
+                  <button
+                    type="button"
+                    onClick={handleTextSubmit}
+                    disabled={isBusy}
+                    aria-label="Submit typed command"
+                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] flex items-center justify-center shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all font-semibold focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
+                    title="Send command"
+                  >
+                    <Send className="w-5 h-5" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
