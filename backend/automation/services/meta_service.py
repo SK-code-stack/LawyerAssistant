@@ -79,69 +79,83 @@ class MetaService:
         platform_outcomes = []
         errors = []
 
-        # 1. Publish to Facebook Page
+        # 1. Publish to Facebook Page (idempotent: skip if already published for this job)
         if job.platform in ['facebook', 'both']:
-            fb_res = cls._publish_to_facebook(page_id, page_token, job, full_caption)
-            results['facebook'] = fb_res
-            platform_outcomes.append(bool(fb_res.get('success')))
-            if fb_res.get('success'):
-                results['post_url'] = fb_res.get('url', f"https://facebook.com/{page_id or 'ranashujaafarooqadv'}")
-                PublishingLog.objects.create(
-                    job=job,
-                    platform='facebook',
-                    meta_post_id=fb_res.get('post_id', 'simulated_fb_post_id'),
-                    status='success',
-                    response_payload=fb_res
-                )
+            existing_fb = job.publishing_logs.filter(platform='facebook', status='success').order_by('-created_at').first()
+            if existing_fb:
+                existing_url = (existing_fb.response_payload or {}).get('url') or f"https://facebook.com/{existing_fb.meta_post_id}"
+                results['facebook'] = {'success': True, 'post_id': existing_fb.meta_post_id, 'url': existing_url, 'already_published': True}
+                results['post_url'] = existing_url
+                platform_outcomes.append(True)
             else:
-                err_msg = fb_res.get('error', 'Facebook publishing error')
-                errors.append(f"Facebook: {err_msg}")
-                PublishingLog.objects.create(
-                    job=job,
-                    platform='facebook',
-                    status='failed',
-                    response_payload=fb_res,
-                    error_message=err_msg
-                )
-
-        # 2. Publish to Instagram Business/Creator Account
-        if job.platform in ['instagram', 'both']:
-            ig_res = cls._publish_to_instagram(ig_user_id, page_token, job, full_caption, async_ig=async_ig)
-            results['instagram'] = ig_res
-            if ig_res.get('pending_ig'):
-                results['pending_ig'] = True
-                results['ig_container_id'] = ig_res.get('ig_container_id')
-                results['success'] = True
-                job.ig_container_id = ig_res.get('ig_container_id')
-                if any(platform_outcomes):
-                    job.status = 'published'
-                    job.published_at = timezone.now()
-                    job.post_url = results['post_url']
+                fb_res = cls._publish_to_facebook(page_id, page_token, job, full_caption)
+                results['facebook'] = fb_res
+                platform_outcomes.append(bool(fb_res.get('success')))
+                if fb_res.get('success'):
+                    results['post_url'] = fb_res.get('url', f"https://facebook.com/{page_id or 'ranashujaafarooqadv'}")
+                    PublishingLog.objects.create(
+                        job=job,
+                        platform='facebook',
+                        meta_post_id=fb_res.get('post_id', 'simulated_fb_post_id'),
+                        status='success',
+                        response_payload=fb_res
+                    )
                 else:
-                    job.status = 'processing'
-                job.save()
-                return results
-            platform_outcomes.append(bool(ig_res.get('success')))
-            if ig_res.get('success'):
-                # Prefer Instagram URL if published to Instagram
-                results['post_url'] = ig_res.get('url', 'https://instagram.com/rana_shujaa_farooq_adv')
-                PublishingLog.objects.create(
-                    job=job,
-                    platform='instagram',
-                    meta_post_id=ig_res.get('post_id', 'simulated_ig_post_id'),
-                    status='success',
-                    response_payload=ig_res
-                )
+                    err_msg = fb_res.get('error', 'Facebook publishing error')
+                    errors.append(f"Facebook: {err_msg}")
+                    PublishingLog.objects.create(
+                        job=job,
+                        platform='facebook',
+                        status='failed',
+                        response_payload=fb_res,
+                        error_message=err_msg
+                    )
+
+        # 2. Publish to Instagram Business/Creator Account (idempotent: skip if already published)
+        if job.platform in ['instagram', 'both']:
+            existing_ig = job.publishing_logs.filter(platform='instagram', status='success').order_by('-created_at').first()
+            if existing_ig:
+                existing_url = (existing_ig.response_payload or {}).get('url') or 'https://instagram.com/rana_shujaa_farooq_adv'
+                results['instagram'] = {'success': True, 'post_id': existing_ig.meta_post_id, 'url': existing_url, 'already_published': True}
+                results['post_url'] = existing_url
+                platform_outcomes.append(True)
             else:
-                err_msg = ig_res.get('error', 'Instagram publishing error')
-                errors.append(f"Instagram: {err_msg}")
-                PublishingLog.objects.create(
-                    job=job,
-                    platform='instagram',
-                    status='failed',
-                    response_payload=ig_res,
-                    error_message=err_msg
-                )
+                ig_res = cls._publish_to_instagram(ig_user_id, page_token, job, full_caption, async_ig=async_ig)
+                results['instagram'] = ig_res
+                if ig_res.get('pending_ig'):
+                    results['pending_ig'] = True
+                    results['ig_container_id'] = ig_res.get('ig_container_id')
+                    results['success'] = True
+                    job.ig_container_id = ig_res.get('ig_container_id')
+                    if any(platform_outcomes):
+                        job.status = 'published'
+                        job.published_at = timezone.now()
+                        job.post_url = results['post_url']
+                    else:
+                        job.status = 'processing'
+                    job.save()
+                    return results
+                platform_outcomes.append(bool(ig_res.get('success')))
+                if ig_res.get('success'):
+                    # Prefer Instagram URL if published to Instagram
+                    results['post_url'] = ig_res.get('url', 'https://instagram.com/rana_shujaa_farooq_adv')
+                    PublishingLog.objects.create(
+                        job=job,
+                        platform='instagram',
+                        meta_post_id=ig_res.get('post_id', 'simulated_ig_post_id'),
+                        status='success',
+                        response_payload=ig_res
+                    )
+                else:
+                    err_msg = ig_res.get('error', 'Instagram publishing error')
+                    errors.append(f"Instagram: {err_msg}")
+                    PublishingLog.objects.create(
+                        job=job,
+                        platform='instagram',
+                        status='failed',
+                        response_payload=ig_res,
+                        error_message=err_msg
+                    )
 
         all_ok = bool(platform_outcomes) and all(platform_outcomes)
         any_ok = any(platform_outcomes)
