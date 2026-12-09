@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { LanguageMode, OrbState } from '../types';
 import { Mic, Send, X, Globe, Sparkles, Plus, Upload, Film, Image as ImageIcon } from 'lucide-react';
 import { voiceService } from '../services/voiceStub';
@@ -35,6 +35,16 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [showDropBox, setShowDropBox] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const hasText = textInput.trim().length > 0;
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxH = Math.floor(window.innerHeight * 0.5);
+    el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
+  }, [textInput]);
 
   const isListening = orbState === 'listening';
   const isBusy = orbState === 'thinking' || orbState === 'working';
@@ -199,6 +209,45 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           </div>
         )}
 
+        {/* Expanded Prompt Box (grows up to 80vw wide and 50dvh tall, scrollable) */}
+        {hasText && !isListening && (
+          <div className="w-full max-w-[80vw] mx-auto mb-2.5">
+            <div className="bg-[#111A2E] border border-[#C8A24A]/40 rounded-2xl p-2.5 sm:p-3 shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
+              <div className="flex items-center justify-between mb-1.5 px-1">
+                <span className="text-[10px] uppercase tracking-wider font-semibold text-[#C8A24A]">
+                  Your Prompt (Editable)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onTextInputChange('')}
+                  className="text-[11px] text-[#9AA4B8] hover:text-rose-400"
+                >
+                  Clear
+                </button>
+              </div>
+              <textarea
+                ref={textareaRef}
+                value={textInput}
+                onChange={(e) => onTextInputChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleTextSubmit(e);
+                  }
+                }}
+                disabled={isBusy}
+                rows={2}
+                placeholder={
+                  selectedFile
+                    ? 'Describe your video/image for caption & hashtags...'
+                    : 'Type command in English or اردو...'
+                }
+                className="w-full bg-[#0A1020] border border-white/[0.08] focus:border-[#C8A24A]/60 rounded-xl px-3.5 py-2.5 text-sm text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:ring-1 focus:ring-[#C8A24A]/30 resize-none max-h-[50dvh] overflow-y-auto leading-relaxed"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Main Controls Row */}
         <div className="flex items-center space-x-2 sm:space-x-3">
           {/* + Button to open Media Upload Drop Box */}
@@ -232,16 +281,18 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             </select>
           </div>
 
-          {/* Text Input Field */}
+          {/* Text Input Field (Compact when empty; expands above up to 80vw x 50dvh when typing/spoken) */}
           <form onSubmit={handleTextSubmit} className="flex-1 relative">
             <input
               type="text"
-              value={textInput}
+              value={hasText ? '' : textInput}
               onChange={(e) => onTextInputChange(e.target.value)}
               disabled={isListening || isBusy}
               placeholder={
                 isListening
-                  ? 'Listening... tap gold mic or orb when finished'
+                  ? 'Listening... tap green button when finished'
+                  : hasText
+                  ? 'Editing prompt above · tap Send when ready'
                   : selectedFile
                   ? 'Describe your video/image for caption & hashtags...'
                   : 'Type command in English or اردو...'
