@@ -245,30 +245,84 @@ Return valid JSON only:
         }
 
     @classmethod
+    def _overlay_advocate_footer(cls, img_bytes: bytes) -> bytes:
+        """Composites a clean Advocate Chambers footer (Name, Address, Contact) at the bottom of the image."""
+        import io
+        try:
+            config = GlobalRateLimitConfig.get_config()
+            adv_name = getattr(config, 'advocate_name', '') or getattr(settings, 'ADVOCATE_NAME', 'Rana Shujaa Farooq Adv.')
+            adv_addr = getattr(config, 'advocate_chambers', '') or getattr(settings, 'ADVOCATE_CHAMBERS', '4-Turner Road, Near High Court, Lahore')
+            adv_phone = getattr(config, 'advocate_phone', '') or getattr(settings, 'ADVOCATE_PHONE', '+92 300 1234567')
+
+            base = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+            base = base.resize((1080, 1080), Image.Resampling.LANCZOS)
+            width, height = base.size
+
+            footer_h = 150
+            footer_top = height - footer_h
+            overlay = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+            ov_draw = ImageDraw.Draw(overlay)
+            ov_draw.rectangle([0, footer_top, width, height], fill=(10, 16, 32, 238))
+            ov_draw.line([(40, footer_top), (width - 40, footer_top)], fill=(200, 162, 74, 255), width=3)
+
+            combined = Image.alpha_composite(base.convert('RGBA'), overlay).convert('RGB')
+            draw = ImageDraw.Draw(combined)
+
+            try:
+                font_name = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", 34)
+                font_info = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+            except Exception:
+                font_name = font_info = ImageFont.load_default()
+
+            draw.text((width // 2, footer_top + 46), adv_name, font=font_name, fill=(223, 190, 110), anchor="mm")
+            draw.text((width // 2, footer_top + 92), f"{adv_addr}  |  {adv_phone}", font=font_info, fill=(243, 238, 227), anchor="mm")
+
+            out = io.BytesIO()
+            combined.save(out, format='PNG')
+            return out.getvalue()
+        except Exception as e:
+            print(f"Advocate footer composite warning: {e}")
+            return img_bytes
+
+    @classmethod
     def generate_image_graphic(cls, topic: str, graphic_meta: dict) -> str:
         """
-        Generates editorial social graphic using Imagen 3 or renders a high-contrast
-        chambers card using Pillow, then uploads to Supabase Storage.
+        Generates a creative visual editorial image explaining the legal topic using
+        low-cost Gemini Flash Lite Image (`gemini-3.1-flash-lite-image`, fallback
+        `gemini-2.5-flash-image`), composites the Advocate's Name, Address, and Contact
+        footer at the bottom, and uploads to Supabase Storage.
         """
         client = cls.get_client()
         if client:
-            prompt = f"Editorial legal graphic poster for high court law firm, dark navy blue background, metallic gold typography and balance scales of justice, dignified atmosphere, topic: {topic}"
-            try:
-                result = client.models.generate_images(
-                    model="imagen-3.0-generate-002",
-                    prompt=prompt,
-                    config=types.GenerateImagesConfig(
-                        number_of_images=1,
-                        aspect_ratio="1:1",
+            points = graphic_meta.get('points', []) if isinstance(graphic_meta, dict) else []
+            points_hint = "; ".join(str(p) for p in points[:3])
+            prompt = (
+                f"Create a creative, high-impact 1:1 editorial visual illustration and infographic storytelling artwork "
+                f"that visually explains the legal concept: '{topic}'. "
+                f"Key visual ideas to illustrate creatively: {points_hint or topic}. "
+                f"Style: dignified dark navy blue and warm metallic gold, symbolic legal storytelling visuals "
+                f"(scales of justice, courtroom architecture, protective shield, clear visual metaphors). "
+                f"Keep the bottom 15% dark and uncluttered for branding. No garbled text, no watermarks."
+            )
+            for img_model in ("gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"):
+                try:
+                    resp = client.models.generate_content(
+                        model=img_model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(response_modalities=["IMAGE"]),
                     )
-                )
-                if result.generated_images:
-                    img_bytes = result.generated_images[0].image.image_bytes
-                    return StorageService.upload_file(img_bytes, f"graphic_{topic[:20]}.png", "image/png")
-            except Exception as e:
-                print(f"Imagen 3 generation fallback to Pillow graphic: {e}")
+                    parts = getattr(resp.candidates[0].content, "parts", []) if getattr(resp, "candidates", None) else []
+                    img_bytes = next(
+                        (p.inline_data.data for p in parts if getattr(p, "inline_data", None) and p.inline_data.data),
+                        None,
+                    )
+                    if img_bytes:
+                        branded_bytes = cls._overlay_advocate_footer(img_bytes)
+                        return StorageService.upload_file(branded_bytes, f"graphic_{topic[:20]}.png", "image/png")
+                except Exception as e:
+                    print(f"{img_model} generation notice: {e}")
 
-        # High-res Pillow rendering
+        # High-res Pillow rendering fallback
         return cls._render_pillow_legal_card(topic, graphic_meta)
 
     @classmethod
@@ -308,11 +362,15 @@ Return valid JSON only:
             draw.text((150, py - 6), str(pt), font=font_body, fill=(243, 238, 227))
             py += 90
 
-        # Footer
-        draw.line([(margin + 20, 920), (width - margin - 20, 920)], fill=(200, 162, 74, 80), width=1)
-        citation = graphic_meta.get('courtCitation', 'Lahore High Court Precedent')
-        draw.text((120, 960), citation, font=font_small, fill=(154, 164, 184))
-        draw.text((width - 120, 960), "Punjab Bar Council Certified", font=font_small, fill=(63, 182, 139), anchor="ra")
+        # Footer with Advocate Name, Address & Contact
+        config = GlobalRateLimitConfig.get_config()
+        adv_name = getattr(config, 'advocate_name', '') or getattr(settings, 'ADVOCATE_NAME', 'Rana Shujaa Farooq Adv.')
+        adv_addr = getattr(config, 'advocate_chambers', '') or getattr(settings, 'ADVOCATE_CHAMBERS', '4-Turner Road, Near High Court, Lahore')
+        adv_phone = getattr(config, 'advocate_phone', '') or getattr(settings, 'ADVOCATE_PHONE', '+92 300 1234567')
+
+        draw.line([(margin + 20, 900), (width - margin - 20, 900)], fill=(200, 162, 74, 80), width=1)
+        draw.text((width // 2, 945), adv_name, font=font_sub, fill=(223, 190, 110), anchor="mm")
+        draw.text((width // 2, 988), f"{adv_addr}  |  {adv_phone}", font=font_small, fill=(243, 238, 227), anchor="mm")
 
         buf = BytesIO()
         img.save(buf, format='PNG')

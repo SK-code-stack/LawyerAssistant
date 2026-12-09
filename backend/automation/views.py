@@ -872,7 +872,7 @@ class ProcessScheduledJobsView(APIView):
                     job.statute_reference = legal_data.get('statute_reference', job.statute_reference)
                     job.preview_graphic = legal_data.get('preview_graphic', {})
 
-                if job.is_user_uploaded and job.media_url:
+                if job.media_url:
                     job.progress = 95
                     job.save()
                     MetaService.publish_job(job)

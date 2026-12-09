@@ -32,7 +32,7 @@ interface PreviewModalProps {
   onPublishNow: () => Promise<boolean> | boolean | void;
   onEditCaption: (newCaption: string) => void;
   onMakeDifferent: () => void;
-  onSchedule: () => void;
+  onSchedule: (customDate: string, customTime: string) => Promise<void> | void;
   onDismiss: () => void;
   onJobUpdated?: (updatedJob: SocialJob) => void;
 }
@@ -56,6 +56,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   const [isPublishedSuccess, setIsPublishedSuccess] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [isStitchingOutro, setIsStitchingOutro] = useState(false);
+  const [showSchedulePicker, setShowSchedulePicker] = useState(false);
+  const [isScheduling, setIsScheduling] = useState(false);
+  const [scheduleDate, setScheduleDate] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date())
+  );
+  const [scheduleTime, setScheduleTime] = useState('18:00');
   const [activeOutroUrl, setActiveOutroUrl] = useState<string | null>(null);
   const [showOutroOverlay, setShowOutroOverlay] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -566,6 +572,55 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
               </div>
             </div>
 
+            {/* Inline Schedule Date/Time Picker when Schedule is clicked */}
+            {showSchedulePicker && (
+              <div className="bg-[#0A1020] border border-[#C8A24A]/40 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#DFBE6E] flex items-center space-x-1.5">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>Schedule Publication (Lahore Time)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSchedulePicker(false)}
+                    className="text-xs text-[#9AA4B8] hover:text-[#F3EEE3]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={scheduleDate}
+                    min={new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date())}
+                    onChange={(e) => setScheduleDate(e.target.value)}
+                    className="bg-[#16223A] text-[#F3EEE3] text-xs px-2.5 py-2 rounded-lg border border-white/10 focus:outline-none focus:border-[#C8A24A]"
+                  />
+                  <input
+                    type="time"
+                    value={scheduleTime}
+                    onChange={(e) => setScheduleTime(e.target.value)}
+                    className="bg-[#16223A] text-[#F3EEE3] text-xs px-2.5 py-2 rounded-lg border border-white/10 focus:outline-none focus:border-[#C8A24A]"
+                  />
+                  <button
+                    type="button"
+                    disabled={isScheduling || isStitchingOutro}
+                    onClick={async () => {
+                      setIsScheduling(true);
+                      try {
+                        await onSchedule(scheduleDate, scheduleTime);
+                      } finally {
+                        setIsScheduling(false);
+                      }
+                    }}
+                    className="flex-1 sm:flex-initial px-4 py-2 rounded-lg text-xs font-semibold bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] disabled:opacity-50"
+                  >
+                    {isScheduling ? 'Scheduling...' : 'Confirm Schedule'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Actions Bar */}
             <div className="pt-2 flex flex-col sm:flex-row items-center gap-3">
               {/* Secondary Buttons */}
@@ -580,8 +635,9 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={onSchedule}
-                  className="flex-1 sm:flex-initial px-3.5 py-3 rounded-xl border border-white/[0.08] hover:border-[#C8A24A]/40 bg-[#16223A] text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3] min-h-[48px] flex items-center justify-center space-x-1.5 transition-all"
+                  onClick={() => setShowSchedulePicker((prev) => !prev)}
+                  disabled={isPublishing || isStitchingOutro || !job.mediaUrl}
+                  className="flex-1 sm:flex-initial px-3.5 py-3 rounded-xl border border-white/[0.08] hover:border-[#C8A24A]/40 bg-[#16223A] text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3] min-h-[48px] flex items-center justify-center space-x-1.5 transition-all disabled:opacity-50"
                 >
                   <Calendar className="w-3.5 h-3.5 text-[#C8A24A]" />
                   <span>Schedule</span>

@@ -628,11 +628,33 @@ export function App() {
                   setOrbState('thinking');
                   setTimeout(() => setOrbState('idle'), 600);
                 }}
-                onSchedule={() => {
-                  if (activeJob) {
-                    setActiveJob((prev) => (prev ? { ...prev, schedule: 'evening' } : null));
+                onSchedule={async (customDate, customTime) => {
+                  if (!activeJob) return;
+                  try {
+                    const scheduledJob = await api.approveJob(activeJob.id, {
+                      topic: activeJob.detectedTopic,
+                      platform: activeJob.platform,
+                      format: activeJob.format,
+                      duration: activeJob.videoDuration || activeJob.duration,
+                      audioLanguage: activeJob.audioLanguage,
+                      schedule: 'pick_time',
+                      customDate,
+                      customTime,
+                    });
+                    setShowPreview(false);
+                    setActiveJob(null);
+                    setOrbState('idle');
+                    api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+                    setErrorState({
+                      type: 'general',
+                      message: `Scheduled for ${scheduledJob.scheduledTimeText || `${customDate} ${customTime}`}. It will publish automatically at that time.`,
+                    });
+                  } catch (err: any) {
+                    setErrorState({
+                      type: 'general',
+                      message: err?.message || 'Could not schedule this post. Please try another date or time.',
+                    });
                   }
-                  handlePublishNow();
                 }}
                 onDismiss={handleDismissToCommandDesk}
               />
