@@ -433,7 +433,16 @@ export function App() {
       caption: record.caption || baseJob.caption,
       mediaUrl: record.mediaUrl ?? baseJob.mediaUrl,
       mediaType: record.mediaType ?? baseJob.mediaType,
-      status: record.status === 'Published' ? 'published' : record.status === 'Draft' ? 'draft' : 'completed',
+      status:
+        record.status === 'Published'
+          ? 'published'
+          : record.status === 'Scheduled' || record.status === 'Pending'
+          ? 'pending'
+          : record.status === 'In Progress'
+          ? 'processing'
+          : record.status === 'Failed'
+          ? 'failed'
+          : 'completed',
     };
     setActiveJob(hydratedJob);
     setShowConfirmation(false);

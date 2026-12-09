@@ -459,7 +459,7 @@ class AutomationIntegrationTests(TestCase):
         hist_resp = self.client.get("/api/history/")
         self.assertEqual(hist_resp.status_code, status.HTTP_200_OK)
         rec = next(r for r in hist_resp.json() if r["id"] == data["id"])
-        self.assertEqual(rec["status"], "Pending")
+        self.assertEqual(rec["status"], "Scheduled")
         self.assertTrue(bool(rec["scheduledFor"]))
         self.assertTrue(bool(rec["caption"]))
 

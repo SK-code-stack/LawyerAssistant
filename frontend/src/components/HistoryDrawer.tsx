@@ -257,8 +257,12 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
                               item.status === 'Published'
                                 ? 'bg-[#3FB68B]/15 text-[#3FB68B] border border-[#3FB68B]/30'
-                                : item.status === 'Pending'
+                                : item.status === 'Scheduled' || item.status === 'Pending'
                                 ? 'bg-[#E0A93B]/15 text-[#E0A93B] border border-[#E0A93B]/40'
+                                : item.status === 'In Progress'
+                                ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                                : item.status === 'Failed'
+                                ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
                                 : 'bg-[#C8A24A]/15 text-[#C8A24A] border border-[#C8A24A]/30'
                             }`}
                           >
@@ -424,7 +428,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             <span>{downloadingId === item.id ? 'Saving...' : 'Download'}</span>
                           </button>
                         )}
-                        {(item.status === 'Pending' || item.status === 'Scheduled') && onDeleteRecord && (
+                        {(item.status === 'Pending' || item.status === 'Scheduled' || item.status === 'Failed') && onDeleteRecord && (
                           <button
                             type="button"
                             disabled={deletingId === item.id}

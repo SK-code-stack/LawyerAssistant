@@ -512,7 +512,7 @@ class HistoryListView(APIView):
                 except Exception:
                     pass
 
-        jobs = SocialJob.objects.all().order_by('-created_at')[:50]
+        jobs = SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50]
         serializer = HistoryRecordSerializer(jobs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 

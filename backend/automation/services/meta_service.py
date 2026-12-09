@@ -751,7 +751,7 @@ class MetaService:
                 if not ready:
                     return {
                         'success': False,
-                        'error': f"Instagram container not ready: {status_payload}",
+                        'error': 'Instagram is still processing your video. Please wait a moment and try again.',
                         'payload': status_payload,
                     }
 

@@ -159,11 +159,13 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
     def get_status(self, obj):
         if obj.status == 'published':
             return 'Published'
-        elif obj.status == 'pending':
-            return 'Pending'
-        elif obj.status == 'completed' and obj.schedule != 'now':
+        if obj.status == 'pending' or (obj.status == 'completed' and obj.schedule != 'now'):
             return 'Scheduled'
-        return 'Draft'
+        if obj.status in ('queued', 'processing', 'completed'):
+            return 'In Progress'
+        if obj.status == 'failed':
+            return 'Failed'
+        return 'In Progress'
 
     def get_engagement(self, obj):
         if obj.status == 'published':

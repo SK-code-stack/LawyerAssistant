@@ -86,7 +86,7 @@ export interface HistoryRecord {
   platform: PlatformChoice;
   format: FormatChoice;
   timestamp: string;
-  status: 'Published' | 'Scheduled' | 'Pending' | 'Draft';
+  status: 'Published' | 'Scheduled' | 'Pending' | 'In Progress' | 'Failed';
   engagement: string;
   caption?: string;
   captionExcerpt: string;
