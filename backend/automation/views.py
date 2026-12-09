@@ -147,6 +147,11 @@ class ApproveJobView(APIView):
 
         client_ip = get_client_ip(request)
 
+        prev_topic = job.detected_topic
+        prev_format = job.format
+        prev_dur = job.video_duration
+        prev_lang = job.audio_language
+
         # Update job with approved values if provided
         job.detected_topic = request.data.get('topic', job.detected_topic)
         job.platform = request.data.get('platform', job.platform)
@@ -165,6 +170,22 @@ class ApproveJobView(APIView):
             parsed_duration = 10
         max_duration = getattr(config, 'max_video_duration', 90) or 90
         job.video_duration = max(10, min(parsed_duration, max_duration))
+
+        # If media & caption were already generated and core generation params didn't change,
+        # reuse existing assets with zero extra AI API calls!
+        if (
+            job.schedule == 'now'
+            and job.media_url
+            and job.caption
+            and job.detected_topic == prev_topic
+            and job.format == prev_format
+            and job.video_duration == prev_dur
+            and job.audio_language == prev_lang
+        ):
+            job.status = 'completed'
+            job.progress = 100
+            job.save()
+            return Response(SocialJobSerializer(job).data, status=status.HTTP_200_OK)
 
         # If scheduled for a future time ('evening' or 'pick_time'), validate slot & save as 'pending'
         if job.schedule in ('evening', 'pick_time'):

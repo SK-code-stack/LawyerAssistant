@@ -33,6 +33,7 @@ export function App() {
   const [orbState, setOrbState] = useState<OrbState>('idle');
   const [micVolume, setMicVolume] = useState<number>(0);
   const [transcript, setTranscript] = useState<string>('');
+  const [promptText, setPromptText] = useState<string>('');
   const [selectedMediaFile, setSelectedMediaFile] = useState<File | null>(null);
   const [isSilentWarning, setIsSilentWarning] = useState<boolean>(false);
   const [languageMode, setLanguageMode] = useState<LanguageMode>('auto');
@@ -180,22 +181,17 @@ export function App() {
     });
   }, [languageMode, orbState]);
 
-  const handleSubmitListening = useCallback(async () => {
+  const handleSubmitListening = useCallback(() => {
     const finalWords = stopListening();
-    let commandText = (finalWords || transcript).trim();
+    const spoken = (finalWords || transcript).trim();
+    setOrbState('idle');
 
-    // If microphone didn't capture or was muted, gracefully use default legal reel prompt
-    if (!commandText) {
-      commandText = selectedMediaFile
-        ? `Create caption and hashtags for ${selectedMediaFile.name}`
-        : 'Instagram aur Facebook dono pe aik reel banao khula pe';
-      setTranscript(commandText);
+    if (spoken) {
+      setPromptText((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+    } else if (!promptText.trim() && selectedMediaFile) {
+      setPromptText(`Create caption and hashtags for ${selectedMediaFile.name}`);
     }
-
-    const fileToSend = selectedMediaFile;
-    setSelectedMediaFile(null);
-    await processCommandText(commandText, fileToSend);
-  }, [transcript, selectedMediaFile]);
+  }, [transcript, promptText, selectedMediaFile]);
 
   const handleCancelListening = useCallback(() => {
     cancelListening();
@@ -203,8 +199,21 @@ export function App() {
     setOrbState('idle');
   }, []);
 
-  // Process typed or spoken command through Chief of Staff logic
+  // Process typed or reviewed voice command through Chief of Staff logic
   const processCommandText = async (commandText: string, mediaFile?: File | null) => {
+    // Reuse cached job if user came back and did not change the prompt or attach a new file (zero API cost)
+    if (
+      activeJob &&
+      !mediaFile &&
+      activeJob.transcript.trim() === commandText.trim()
+    ) {
+      setShowConfirmation(true);
+      setShowWorkFloor(false);
+      setShowPreview(false);
+      setOrbState('idle');
+      return;
+    }
+
     setOrbState('thinking');
     setShowConfirmation(false);
     setShowWorkFloor(false);
@@ -299,7 +308,7 @@ export function App() {
         return;
       }
 
-      if (updatedJob.isUserUploaded && updatedJob.status === 'completed') {
+      if ((updatedJob.isUserUploaded || updatedJob.mediaUrl) && updatedJob.status === 'completed') {
         setShowWorkFloor(false);
         setActiveJob(updatedJob);
         setShowPreview(true);
@@ -572,6 +581,9 @@ export function App() {
                 onApprove={handleApproveConfirmation}
                 onChange={() => {
                   voiceService.stopSpeaking();
+                  if (activeJob?.transcript) {
+                    setPromptText(activeJob.transcript);
+                  }
                   setShowConfirmation(false);
                   setOrbState('idle');
                 }}
@@ -634,6 +646,8 @@ export function App() {
         orbState={orbState}
         languageMode={languageMode}
         hasActiveJob={hasActiveJob}
+        textInput={promptText}
+        onTextInputChange={setPromptText}
         selectedFile={selectedMediaFile}
         onSelectFile={setSelectedMediaFile}
         onLanguageChange={handleLanguageChange}

@@ -7,6 +7,8 @@ interface CommandBarProps {
   orbState: OrbState;
   languageMode: LanguageMode;
   hasActiveJob?: boolean;
+  textInput: string;
+  onTextInputChange: (val: string) => void;
   selectedFile: File | null;
   onSelectFile: (file: File | null) => void;
   onLanguageChange: (mode: LanguageMode) => void;
@@ -20,6 +22,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   orbState,
   languageMode,
   hasActiveJob = false,
+  textInput,
+  onTextInputChange,
   selectedFile,
   onSelectFile,
   onLanguageChange,
@@ -28,7 +32,6 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   onCancelListening,
   onSubmitTextCommand,
 }) => {
-  const [textInput, setTextInput] = useState('');
   const [showDropBox, setShowDropBox] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -47,7 +50,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     if ((!textInput.trim() && !selectedFile) || isBusy) return;
     const prompt = textInput.trim() || `Create caption and hashtags for ${selectedFile?.name || 'uploaded media'}`;
     onSubmitTextCommand(prompt, selectedFile);
-    setTextInput('');
+    onTextInputChange('');
     onSelectFile(null);
     setShowDropBox(false);
   };
@@ -234,7 +237,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <input
               type="text"
               value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
+              onChange={(e) => onTextInputChange(e.target.value)}
               disabled={isListening || isBusy}
               placeholder={
                 isListening
@@ -262,13 +265,13 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   <X className="w-5 h-5" />
                 </button>
 
-                {/* Deliberate Stop & Submit Mic Button */}
+                {/* Deliberate Stop & Preview Voice Prompt Button */}
                 <button
                   type="button"
                   onClick={onSubmitListening}
-                  aria-label="Submit recorded command"
-                  className="w-12 h-12 rounded-xl bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] flex items-center justify-center shadow-[0_0_20px_rgba(200,162,74,0.4)] transition-all animate-pulse focus:outline-none focus:ring-2 focus:ring-[#C8A24A]"
-                  title="Tap when finished speaking to submit"
+                  aria-label="Preview recorded prompt"
+                  className="w-12 h-12 rounded-xl bg-[#3FB68B] text-[#0A1020] hover:bg-[#5eead4] flex items-center justify-center shadow-[0_0_20px_rgba(63,182,139,0.4)] transition-all animate-pulse focus:outline-none focus:ring-2 focus:ring-[#3FB68B]"
+                  title="Stop & review prompt before continuing"
                 >
                   <Send className="w-5 h-5" />
                 </button>
