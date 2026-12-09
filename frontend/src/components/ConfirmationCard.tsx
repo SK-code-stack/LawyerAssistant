@@ -38,7 +38,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
   initialAudioLanguage = 'english',
   initialSchedule,
   isUserUploaded = false,
-  outroAddsExtra = true,
+  outroAddsExtra: _outroAddsExtra = true,
   isMuted = false,
   onToggleMute,
   onApprove,
@@ -79,12 +79,12 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
       transition={{ duration: 0.3 }}
       className="w-full max-w-xl mx-auto px-3 sm:px-4"
     >
-      <div className="bg-[#111A2E] border border-white/[0.1] rounded-2xl p-4 sm:p-6 shadow-[0_15px_40px_rgba(0,0,0,0.5)] relative overflow-hidden">
+      <div className="bg-[#111A2E] border border-white/[0.1] rounded-2xl p-4 sm:p-5 shadow-[0_15px_40px_rgba(0,0,0,0.5)] relative overflow-hidden max-h-[calc(100dvh-11.5rem)] sm:max-h-[82dvh] flex flex-col">
         {/* Subtle decorative gold hairline top border */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-[#C8A24A] to-transparent opacity-60" />
 
         {/* Chief of Staff Voice Reply Quote */}
-        <div className="mb-4 pb-3.5 border-b border-white/[0.08]">
+        <div className="mb-3 pb-3 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-[#C8A24A]" />
@@ -127,8 +127,8 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
           </p>
         </div>
 
-        {/* Big Simple Controls */}
-        <div className="space-y-3.5">
+        {/* Big Simple Controls (Scrollable on small screens so buttons stay visible) */}
+        <div className="space-y-3.5 flex-1 min-h-0 overflow-y-auto pr-1">
           {/* 1. Where: Segmented Control */}
           <div>
             <label className="block text-xs uppercase tracking-wider font-semibold text-[#9AA4B8] mb-2">
@@ -241,9 +241,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                   <span className="text-[#DFBE6E] font-bold text-sm">{duration}s</span>
                 </label>
                 <span className="text-[10px] text-[#3FB68B] font-medium bg-[#3FB68B]/10 px-2 py-0.5 rounded border border-[#3FB68B]/20">
-                  {outroAddsExtra
-                    ? `${duration}s AI + 3s Card = ${duration + 3}s Total`
-                    : `${Math.max(5, duration - 3)}s AI + 3s Card = ${duration}s Total`}
+                  {duration}s Total
                 </span>
               </div>
 
@@ -260,7 +258,7 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                         : 'text-[#9AA4B8] hover:text-[#F3EEE3] bg-white/[0.02] border border-transparent'
                     }`}
                   >
-                    {sec === 10 ? (outroAddsExtra ? '10s (+3s)' : '10s (7+3)') : sec === 90 ? '90s (Max)' : `${sec}s`}
+                    {sec}s
                   </button>
                 ))}
               </div>
@@ -277,9 +275,8 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
                   className="w-full h-1.5 bg-[#16223A] rounded-lg appearance-none cursor-pointer accent-[#C8A24A]"
                 />
                 <div className="flex justify-between text-[10px] text-[#9AA4B8]">
-                  <span>{outroAddsExtra ? 'Min: 10s (13s w/ Card)' : 'Min: 10s (7+3s)'}</span>
-                  <span className="text-[#C8A24A]">{outroAddsExtra ? '+3s Outro Card Auto-Added' : 'Includes 3s Outro Card'}</span>
-                  <span>{outroAddsExtra ? 'Max: 90s (93s w/ Card)' : 'Max: 90s Total'}</span>
+                  <span>Min: 10s</span>
+                  <span>Max: 90s</span>
                 </div>
               </div>
             </div>
@@ -368,8 +365,8 @@ export const ConfirmationCard: React.FC<ConfirmationCardProps> = ({
           </div>
         </div>
 
-        {/* Buttons: Primary Gold Approve & Change */}
-        <div className="mt-4 pt-3 border-t border-white/[0.08] flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5">
+        {/* Buttons: Primary Gold Approve & Change (Always pinned at bottom) */}
+        <div className="mt-3 pt-3 border-t border-white/[0.08] flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onChange}
