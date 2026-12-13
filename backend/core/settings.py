@@ -148,3 +148,10 @@ ADVOCATE_NAME = os.getenv('ADVOCATE_NAME', 'Rana Shujaa Farooq Adv.')
 ADVOCATE_TITLE = os.getenv('ADVOCATE_TITLE', 'Advocates & Legal Consultants · High Court Bar Association Lahore')
 ADVOCATE_PHONE = os.getenv('ADVOCATE_PHONE', '+92 300 1234567')
 ADVOCATE_CHAMBERS = os.getenv('ADVOCATE_CHAMBERS', '4-Turner Road, Near High Court, Lahore')
+
+# Automated Video Watermark Defaults
+WATERMARK_ADVOCATE_NAME = os.getenv('WATERMARK_ADVOCATE_NAME', 'Rana Shujaa Farooq')
+WATERMARK_OPACITY = float(os.getenv('WATERMARK_OPACITY', '0.12'))
+WATERMARK_POSITION = os.getenv('WATERMARK_POSITION', 'center')
+WATERMARK_FONT_PATH = os.getenv('WATERMARK_FONT_PATH', '')
+FFMPEG_DOWNLOAD_URL = os.getenv('FFMPEG_DOWNLOAD_URL', '')

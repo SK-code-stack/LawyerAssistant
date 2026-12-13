@@ -368,15 +368,22 @@ class JobStatusView(APIView):
                 else:
                     total_duration = selected_dur
                     ai_duration = max(5, selected_dur - 3)
-                master_bytes, outro_url = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
-                from automation.services.storage_service import StorageService
-                media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
-                job.media_url = media_url
-                job.status = 'completed'
-                job.progress = 100
-                job.active_agent = 'publisher'
-                job.status_message = f'Master {total_duration}-second reel finalized ({ai_duration}s AI + 3s chambers outro).'
-                job.save()
+                try:
+                    master_bytes, outro_url = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
+                except Exception as e:
+                    job.status = 'failed'
+                    job.error_message = str(e)
+                    job.status_message = 'Video watermarking failed.'
+                    job.save()
+                else:
+                    from automation.services.storage_service import StorageService
+                    media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
+                    job.media_url = media_url
+                    job.status = 'completed'
+                    job.progress = 100
+                    job.active_agent = 'publisher'
+                    job.status_message = f'Master {total_duration}-second reel finalized ({ai_duration}s AI + 3s chambers outro).'
+                    job.save()
             elif is_done:
                 job.status = 'failed'
                 job.error_message = 'Video generation completed without video output.'
@@ -460,7 +467,17 @@ class PublishJobView(APIView):
                     total_duration = selected_dur + 3
                 else:
                     total_duration = selected_dur
-                master_bytes, _ = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
+                try:
+                    master_bytes, _ = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
+                except Exception as e:
+                    job.status = 'failed'
+                    job.error_message = str(e)
+                    job.status_message = 'Video watermarking failed.'
+                    job.save()
+                    return Response(
+                        {"success": False, "error": f"Video watermarking failed: {e}"},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    )
                 from automation.services.storage_service import StorageService
                 job.media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
                 job.status = 'completed'

@@ -1,6 +1,10 @@
+import json
+import logging
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import requests
@@ -8,6 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 from django.conf import settings
 from automation.models import GlobalRateLimitConfig
 from automation.services.storage_service import StorageService
+
+logger = logging.getLogger(__name__)
 
 
 class VideoService:
@@ -224,9 +230,42 @@ class VideoService:
         return cls.generate_outro_bumper_card()
 
     @classmethod
+    def _download_ffmpeg_to_tmp(cls) -> str | None:
+        """
+        Downloads a static Linux x86_64 FFmpeg binary into /tmp/ffmpeg_bin/ffmpeg
+        and caches it for the lifetime of the warm Vercel serverless instance.
+        """
+        tmp_dir = '/tmp/ffmpeg_bin'
+        target_path = os.path.join(tmp_dir, 'ffmpeg')
+        if os.path.isfile(target_path) and os.access(target_path, os.X_OK):
+            return target_path
+
+        url = (
+            getattr(settings, 'FFMPEG_DOWNLOAD_URL', '')
+            or os.getenv('FFMPEG_DOWNLOAD_URL', '')
+            or 'https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-linux-x64'
+        )
+        try:
+            os.makedirs(tmp_dir, exist_ok=True)
+            tmp_file = f"{target_path}.{os.getpid()}.tmp"
+            with requests.get(url, stream=True, timeout=60) as resp:
+                resp.raise_for_status()
+                with open(tmp_file, 'wb') as f:
+                    for chunk in resp.iter_content(chunk_size=1024 * 256):
+                        if chunk:
+                            f.write(chunk)
+            os.chmod(tmp_file, 0o755)
+            os.replace(tmp_file, target_path)
+            return target_path
+        except Exception as e:
+            logger.error("Failed to download runtime FFmpeg binary from %s: %s", url, e)
+            return None
+
+    @classmethod
     def _find_ffmpeg(cls) -> str | None:
+        winget_link = os.path.expanduser('~/AppData/Local/Microsoft/WinGet/Links/ffmpeg.exe')
         ffmpeg_bin = shutil.which('ffmpeg') or next(
-            (p for p in ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg'] if os.path.exists(p)),
+            (p for p in ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/tmp/ffmpeg_bin/ffmpeg', winget_link] if os.path.exists(p)),
             None,
         )
         if ffmpeg_bin:
@@ -235,7 +274,252 @@ class VideoService:
             import imageio_ffmpeg
             return imageio_ffmpeg.get_ffmpeg_exe()
         except Exception:
-            return None
+            pass
+        if sys.platform.startswith('linux'):
+            return cls._download_ffmpeg_to_tmp()
+        return None
+
+    @classmethod
+    def _find_ffprobe(cls, ffmpeg_bin: str | None = None) -> str | None:
+        candidates = []
+        which_probe = shutil.which('ffprobe')
+        if which_probe:
+            candidates.append(which_probe)
+        if ffmpeg_bin:
+            ff_dir = os.path.dirname(ffmpeg_bin)
+            candidates.extend([
+                os.path.join(ff_dir, 'ffprobe.exe'),
+                os.path.join(ff_dir, 'ffprobe'),
+            ])
+        candidates.extend([
+            '/usr/bin/ffprobe',
+            '/usr/local/bin/ffprobe',
+            os.path.expanduser('~/AppData/Local/Microsoft/WinGet/Links/ffprobe.exe'),
+        ])
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+        return None
+
+    @classmethod
+    def _find_watermark_font(cls) -> str:
+        configured = getattr(settings, 'WATERMARK_FONT_PATH', '') or os.getenv('WATERMARK_FONT_PATH', '')
+        bundled_font = str(Path(__file__).resolve().parent.parent / 'assets' / 'watermark_font.ttf')
+        candidates = [configured] if configured else []
+        candidates.extend([
+            bundled_font,
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+            '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+            '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf',
+            '/usr/share/fonts/truetype/freefont/FreeSans.ttf',
+            '/System/Library/Fonts/Helvetica.ttc',
+            '/Library/Fonts/Arial.ttf',
+            'C:/Windows/Fonts/segoeui.ttf',
+            'C:/Windows/Fonts/arial.ttf',
+            'C:/Windows/Fonts/calibri.ttf',
+        ])
+        for path in candidates:
+            if path and os.path.isfile(path):
+                return path
+        raise RuntimeError("No suitable watermark font file found in deployment environment.")
+
+    @classmethod
+    def get_watermark_config(cls, advocate_name: str | None = None) -> dict:
+        """
+        Resolves dynamic watermark configuration using the active advocate's name
+        with safe defaults ('Rana Shuja Farooq', opacity 0.12, centered).
+        """
+        resolved_name = (advocate_name or '').strip()
+        if not resolved_name:
+            try:
+                config = GlobalRateLimitConfig.get_config()
+                db_name = (getattr(config, 'advocate_name', '') or '').strip()
+                if db_name and db_name != 'Rana Shujaa Farooq Adv.':
+                    resolved_name = db_name
+            except Exception:
+                pass
+        if not resolved_name:
+            resolved_name = (
+                getattr(settings, 'WATERMARK_ADVOCATE_NAME', '') or 'Rana Shujaa Farooq'
+            ).strip()
+
+        try:
+            raw_opacity = float(getattr(settings, 'WATERMARK_OPACITY', 0.12))
+        except (TypeError, ValueError):
+            raw_opacity = 0.12
+        opacity = round(max(0.10, min(0.15, raw_opacity)), 3)
+
+        return {
+            'advocate_name': resolved_name,
+            'watermark_text': resolved_name,
+            'opacity': opacity,
+            'position': 'center',
+        }
+
+    @classmethod
+    def probe_video_metadata(cls, video_path: str, ffprobe_bin: str | None, ffmpeg_bin: str | None = None) -> dict:
+        """Inspects video dimensions, duration, and audio presence using FFprobe (with FFmpeg -i fallback)."""
+        if ffprobe_bin:
+            cmd = [
+                ffprobe_bin,
+                '-v', 'error',
+                '-show_entries', 'stream=codec_type,width,height,r_frame_rate:format=duration',
+                '-of', 'json',
+                video_path,
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"FFprobe failed (exit {res.returncode}): {res.stderr.strip()}")
+            try:
+                data = json.loads(res.stdout or '{}')
+            except json.JSONDecodeError as e:
+                raise RuntimeError(f"FFprobe returned invalid JSON: {e}") from e
+
+            streams = data.get('streams') or []
+            video_stream = next((s for s in streams if s.get('codec_type') == 'video'), None)
+            if not video_stream:
+                raise RuntimeError("FFprobe found no video stream in generated media.")
+
+            width = int(video_stream.get('width') or 0)
+            height = int(video_stream.get('height') or 0)
+            if width <= 0 or height <= 0:
+                raise RuntimeError(f"FFprobe returned invalid video dimensions: {width}x{height}")
+
+            has_audio = any(s.get('codec_type') == 'audio' for s in streams)
+            duration = float((data.get('format') or {}).get('duration') or 0.0)
+            return {
+                'width': width,
+                'height': height,
+                'has_audio': has_audio,
+                'duration': duration,
+            }
+
+        if not ffmpeg_bin:
+            raise RuntimeError("Neither FFprobe nor FFmpeg is available for video metadata inspection.")
+
+        res = subprocess.run([ffmpeg_bin, '-i', video_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        stderr = res.stderr or ''
+        video_match = re.search(r'Stream\s+#\d+:\d+.*?Video:.*?,\s*(\d{2,5})x(\d{2,5})', stderr)
+        if not video_match:
+            raise RuntimeError("Could not determine video dimensions from FFmpeg metadata.")
+        width = int(video_match.group(1))
+        height = int(video_match.group(2))
+        has_audio = 'Audio:' in stderr
+        duration = 0.0
+        dur_match = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', stderr)
+        if dur_match:
+            duration = int(dur_match.group(1)) * 3600 + int(dur_match.group(2)) * 60 + float(dur_match.group(3))
+        return {
+            'width': width,
+            'height': height,
+            'has_audio': has_audio,
+            'duration': duration,
+        }
+
+    @classmethod
+    def _compute_responsive_fontsize(cls, width: int, height: int, text: str) -> int:
+        base_size = int(min(width, height) * 0.095)
+        max_for_width = int((width * 0.86) / max(len(text) * 0.56, 1))
+        return max(14, min(base_size, max_for_width))
+
+    @classmethod
+    def _escape_ffmpeg_filter_path(cls, path: str) -> str:
+        return path.replace('\\', '/').replace(':', '\\:').replace("'", "\\'")
+
+    @classmethod
+    def apply_advocate_watermark(
+        cls,
+        video_bytes: bytes,
+        advocate_name: str | None = None,
+        exclude_tail_seconds: float = 0.0,
+    ) -> bytes:
+        """
+        Applies a centered, subtle, continuous advocate text watermark using FFprobe
+        metadata inspection and FFmpeg's drawtext filter, preserving original audio,
+        dimensions, aspect ratio, and frame rate.
+        When `exclude_tail_seconds > 0`, stops the watermark dynamically before the
+        trailing fixed outro segment begins.
+        """
+        if not video_bytes:
+            raise ValueError("Cannot watermark empty video bytes.")
+
+        ffmpeg_bin = cls._find_ffmpeg()
+        if not ffmpeg_bin:
+            raise RuntimeError("FFmpeg binary is not available for video watermarking.")
+
+        ffprobe_bin = cls._find_ffprobe(ffmpeg_bin)
+        font_path = cls._find_watermark_font()
+        wm_config = cls.get_watermark_config(advocate_name=advocate_name)
+        watermark_text = wm_config['watermark_text']
+        opacity = wm_config['opacity']
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_video = os.path.join(tmpdir, 'input_video.mp4')
+            out_video = os.path.join(tmpdir, 'watermarked_video.mp4')
+            text_file = os.path.join(tmpdir, 'watermark_text.txt')
+
+            with open(in_video, 'wb') as f:
+                f.write(video_bytes)
+            with open(text_file, 'w', encoding='utf-8', newline='') as f:
+                f.write(watermark_text)
+
+            meta = cls.probe_video_metadata(in_video, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+            fontsize = cls._compute_responsive_fontsize(meta['width'], meta['height'], watermark_text)
+
+            font_esc = cls._escape_ffmpeg_filter_path(font_path)
+            text_esc = cls._escape_ffmpeg_filter_path(text_file)
+
+            if exclude_tail_seconds > 0 and meta['duration'] > 0:
+                content_end = max(0.0, round(meta['duration'] - float(exclude_tail_seconds), 3))
+                enable_expr = f"lt(t,{content_end})" if content_end > 0 else "0"
+            else:
+                enable_expr = "gte(t,0)"
+
+            drawtext_filter = (
+                f"drawtext=fontfile='{font_esc}'"
+                f":textfile='{text_esc}':reload=0"
+                f":fontcolor=white@{opacity}"
+                f":fontsize={fontsize}"
+                f":x=(w-text_w)/2:y=(h-text_h)/2"
+                f":box=0:borderw=0:shadowx=0:shadowy=0"
+                f":enable='{enable_expr}'"
+            )
+
+            base_cmd = [
+                ffmpeg_bin, '-y',
+                '-i', in_video,
+                '-vf', drawtext_filter,
+                '-map', '0:v:0',
+                '-map', '0:a?',
+                '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
+            ]
+            audio_args = ['-c:a', 'copy']
+            tail_args = ['-movflags', '+faststart', out_video]
+
+            res = subprocess.run(
+                base_cmd + audio_args + tail_args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if res.returncode != 0 and meta['has_audio']:
+                logger.warning("FFmpeg -c:a copy failed, retrying with AAC audio encoding.")
+                res = subprocess.run(
+                    base_cmd + ['-c:a', 'aac', '-b:a', '192k'] + tail_args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+
+            if res.returncode != 0:
+                err_detail = (res.stderr or b'').decode(errors='ignore')[-500:]
+                raise RuntimeError(f"FFmpeg watermarking failed (exit {res.returncode}): {err_detail}")
+
+            if not os.path.isfile(out_video) or os.path.getsize(out_video) == 0:
+                raise RuntimeError("FFmpeg watermarking produced an empty output file.")
+
+            with open(out_video, 'rb') as f:
+                return f.read()
 
     @classmethod
     def _has_audio_stream(cls, ffmpeg_bin: str, ffprobe_bin: str | None, video_path: str) -> bool:
@@ -264,23 +548,31 @@ class VideoService:
             return False
 
     @classmethod
-    def assemble_reel(cls, prompt_video_bytes: bytes, total_duration: int = 13, outro_bumper_url: str = None) -> tuple[bytes, str]:
+    def assemble_reel(
+        cls,
+        prompt_video_bytes: bytes,
+        total_duration: int = 13,
+        outro_bumper_url: str = None,
+        advocate_name: str | None = None,
+    ) -> tuple[bytes, str]:
         """
         Assembles the reel by appending the 3-second pre-uploaded/active Chambers
-        Outro Card to the end of the AI-generated video using FFmpeg.
+        Outro Card to the end of the AI-generated video using FFmpeg, and applies
+        the continuous dynamic advocate watermark across the entire video.
         """
         if not outro_bumper_url:
             outro_bumper_url = cls.get_or_create_outro_bumper_url()
 
         ffmpeg_bin = cls._find_ffmpeg()
-        ffprobe_bin = shutil.which('ffprobe') or next(
-            (p for p in ['/usr/bin/ffprobe', '/usr/local/bin/ffprobe'] if os.path.exists(p)),
-            None,
-        )
+        ffprobe_bin = cls._find_ffprobe(ffmpeg_bin)
 
         if not ffmpeg_bin:
-            print("WARNING: ffmpeg is not installed and imageio-ffmpeg is unavailable. Skipping 3s outro card stitching!")
-            return prompt_video_bytes, outro_bumper_url
+            raise RuntimeError("FFmpeg is not available; cannot process and watermark generated video.")
+
+        font_path = cls._find_watermark_font()
+        wm_config = cls.get_watermark_config(advocate_name=advocate_name)
+        watermark_text = wm_config['watermark_text']
+        opacity = wm_config['opacity']
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -292,8 +584,26 @@ class VideoService:
                 with open(card_png, 'wb') as f:
                     f.write(cls.get_active_outro_card_bytes(outro_bumper_url))
 
+                text_file = os.path.join(tmpdir, "watermark_text.txt")
+                with open(text_file, 'w', encoding='utf-8', newline='') as f:
+                    f.write(watermark_text)
+
                 out_master = os.path.join(tmpdir, f"master_{total_duration}s.mp4")
                 has_audio = cls._has_audio_stream(ffmpeg_bin, ffprobe_bin, in_video)
+
+                # Single-pass encoding: stitch 3s outro + apply continuous centered drawtext watermark
+                fontsize = cls._compute_responsive_fontsize(1080, 1920, watermark_text)
+                font_esc = cls._escape_ffmpeg_filter_path(font_path)
+                text_esc = cls._escape_ffmpeg_filter_path(text_file)
+                drawtext_filter = (
+                    f"drawtext=fontfile='{font_esc}'"
+                    f":textfile='{text_esc}':reload=0"
+                    f":fontcolor=white@{opacity}"
+                    f":fontsize={fontsize}"
+                    f":x=(w-text_w)/2:y=(h-text_h)/2"
+                    f":box=0:borderw=0:shadowx=0:shadowy=0"
+                    f":enable='gte(t,0)'"
+                )
 
                 scale_pad = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
                 if has_audio:
@@ -303,9 +613,9 @@ class VideoService:
                         "-loop", "1", "-t", "3", "-i", card_png,
                         "-f", "lavfi", "-t", "3", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                         "-filter_complex",
-                        f"[0:v]{scale_pad}[v0];[1:v]{scale_pad}[v1];[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];[v0][a0][v1][2:a]concat=n=2:v=1:a=1[v][a]",
+                        f"[0:v]{scale_pad},{drawtext_filter}[v0];[1:v]{scale_pad}[v1];[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];[v0][a0][v1][2:a]concat=n=2:v=1:a=1[v][a]",
                         "-map", "[v]", "-map", "[a]",
-                        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                         "-c:a", "aac", "-b:a", "128k",
                         "-movflags", "+faststart",
                         out_master,
@@ -316,9 +626,9 @@ class VideoService:
                         "-i", in_video,
                         "-loop", "1", "-t", "3", "-i", card_png,
                         "-filter_complex",
-                        f"[0:v]{scale_pad}[v0];[1:v]{scale_pad}[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
+                        f"[0:v]{scale_pad},{drawtext_filter}[v0];[1:v]{scale_pad}[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
                         "-map", "[v]",
-                        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                         "-movflags", "+faststart",
                         out_master,
                     ]
@@ -328,11 +638,11 @@ class VideoService:
                     return f.read(), outro_bumper_url
         except subprocess.CalledProcessError as e:
             err_detail = (e.stderr or b"").decode(errors="ignore")[-500:]
-            print(f"FFmpeg concatenation failed (exit {e.returncode}): {err_detail}")
+            logger.error("FFmpeg single-pass assembly+watermark failed (exit %s): %s", e.returncode, err_detail)
+            raise RuntimeError(f"FFmpeg reel assembly failed (exit {e.returncode}): {err_detail}") from e
         except Exception as e:
-            print(f"FFmpeg concatenation failed, falling back to direct video stream: {e}")
-
-        return prompt_video_bytes, outro_bumper_url
+            logger.error("FFmpeg single-pass assembly+watermark failed: %s", e)
+            raise RuntimeError(f"FFmpeg reel assembly failed: {e}") from e
 
     @classmethod
     def assemble_10s_reel(cls, prompt_video_bytes: bytes, outro_bumper_url: str = None) -> tuple[bytes, str]:

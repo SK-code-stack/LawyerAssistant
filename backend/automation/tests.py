@@ -518,3 +518,238 @@ class AutomationIntegrationTests(TestCase):
             self.assertEqual(mock_start.call_args.kwargs["duration"], 7)
         job2.refresh_from_db()
         self.assertIn("10-second reel (7s AI scene + 3s", job2.status_message)
+
+    def test_watermark_default_and_dynamic_config(self):
+        """Tests default ('Rana Shujaa Farooq') and dynamic advocate watermark configuration."""
+        default_cfg = VideoService.get_watermark_config()
+        self.assertEqual(default_cfg["watermark_text"], "Rana Shujaa Farooq")
+        self.assertEqual(default_cfg["opacity"], 0.12)
+        self.assertEqual(default_cfg["position"], "center")
+
+        # Dynamic advocate configuration via GlobalRateLimitConfig
+        self.config.advocate_name = "Advocate Ayesha Khan"
+        self.config.save()
+        dynamic_cfg = VideoService.get_watermark_config()
+        self.assertEqual(dynamic_cfg["watermark_text"], "Advocate Ayesha Khan")
+
+        # Explicit advocate override
+        explicit_cfg = VideoService.get_watermark_config(advocate_name="Barrister Ali Raza")
+        self.assertEqual(explicit_cfg["watermark_text"], "Barrister Ali Raza")
+
+    def test_watermark_responsive_fontsize_bounds(self):
+        """Tests responsive font sizing across portrait, landscape, square, and long names."""
+        f_portrait = VideoService._compute_responsive_fontsize(1080, 1920, "Rana Shuja Farooq")
+        f_small_portrait = VideoService._compute_responsive_fontsize(360, 640, "Rana Shuja Farooq")
+        f_landscape = VideoService._compute_responsive_fontsize(1920, 1080, "Rana Shuja Farooq")
+        f_square = VideoService._compute_responsive_fontsize(1080, 1080, "Rana Shuja Farooq")
+        f_long_name = VideoService._compute_responsive_fontsize(360, 640, "Advocate Muhammad Aurangzeb Qureshi Khan")
+
+        self.assertGreater(f_portrait, f_small_portrait)
+        self.assertGreaterEqual(f_portrait, 85)
+        self.assertGreaterEqual(f_landscape, 85)
+        self.assertGreaterEqual(f_square, 85)
+        self.assertLess(f_long_name, f_small_portrait)
+        self.assertGreaterEqual(f_long_name, 14)
+
+    def _generate_synthetic_mp4(self, width: int, height: int, duration: float, with_audio: bool = True) -> bytes:
+        import subprocess
+        import tempfile
+        import os
+
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        self.assertIsNotNone(ffmpeg_bin, "FFmpeg must be installed to run video watermarking tests.")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, "synth.mp4")
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-f", "lavfi", "-i", f"color=c=0x102030:s={width}x{height}:d={duration}:r=24",
+            ]
+            if with_audio:
+                cmd.extend(["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}"])
+            cmd.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            if with_audio:
+                cmd.extend(["-c:a", "aac", "-shortest"])
+            cmd.append(out_path)
+            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+            with open(out_path, "rb") as f:
+                return f.read()
+
+    def _extract_frame_bytes(self, video_bytes: bytes, timestamp: float) -> bytes:
+        import subprocess
+        import tempfile
+        import os
+
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vid_path = os.path.join(tmpdir, "v.mp4")
+            png_path = os.path.join(tmpdir, "frame.png")
+            with open(vid_path, "wb") as f:
+                f.write(video_bytes)
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-ss", str(timestamp), "-i", vid_path, "-frames:v", "1", png_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=True,
+            )
+            with open(png_path, "rb") as f:
+                return f.read()
+
+    def test_ffmpeg_watermark_formats_audio_and_full_duration(self):
+        """
+        Tests FFmpeg watermarking across 9:16, 16:9, and 1:1 aspect ratios,
+        verifying original dimensions, audio preservation, and first-to-last frame visibility.
+        """
+        import tempfile
+        import os
+
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        ffprobe_bin = VideoService._find_ffprobe(ffmpeg_bin)
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        cases = [
+            (360, 640, 2.0, None),             # 9:16 portrait, default 'Rana Shuja Farooq'
+            (640, 360, 2.0, "Advocate Ali"),   # 16:9 landscape, dynamic advocate
+            (480, 480, 4.0, "Rana Shuja Farooq"),  # 1:1 square, longer duration
+        ]
+
+        for width, height, duration, adv_name in cases:
+            raw_bytes = self._generate_synthetic_mp4(width, height, duration, with_audio=True)
+            wm_bytes = VideoService.apply_advocate_watermark(raw_bytes, advocate_name=adv_name)
+            self.assertGreater(len(wm_bytes), 0)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                wm_path = os.path.join(tmpdir, "wm.mp4")
+                with open(wm_path, "wb") as f:
+                    f.write(wm_bytes)
+                meta = VideoService.probe_video_metadata(wm_path, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+
+            self.assertEqual(meta["width"], width)
+            self.assertEqual(meta["height"], height)
+            self.assertTrue(meta["has_audio"])
+            self.assertAlmostEqual(meta["duration"], duration, delta=0.35)
+
+            # Verify watermark pixels exist at both start (first frame) and near end (last frame)
+            self.assertNotEqual(
+                self._extract_frame_bytes(raw_bytes, 0.0),
+                self._extract_frame_bytes(wm_bytes, 0.0),
+            )
+            self.assertNotEqual(
+                self._extract_frame_bytes(raw_bytes, max(0.1, duration - 0.25)),
+                self._extract_frame_bytes(wm_bytes, max(0.1, duration - 0.25)),
+            )
+
+    def test_job_status_auto_watermarks_and_fails_closed_on_error(self):
+        """
+        Tests that JobStatusView automatically watermarks Gemini video output
+        and never silently returns an unwatermarked video if watermarking fails.
+        """
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        raw_bytes = self._generate_synthetic_mp4(360, 640, 2.0, with_audio=True)
+        job = SocialJob.objects.create(
+            job_code="JOB-WM-OK",
+            transcript="Khula awareness reel",
+            detected_topic="Khula Decrees",
+            status="processing",
+            format="reel",
+            video_duration=10,
+            operation_id="op_wm_ok",
+        )
+
+        with patch(
+            "automation.services.gemini_service.GeminiService.check_veo_operation_status",
+            return_value=(True, raw_bytes),
+        ):
+            resp = self.client.get(f"/api/jobs/{job.job_code}/status/")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "completed")
+        self.assertTrue(job.media_url)
+
+        # Verify fail-closed: if watermarking fails, job is marked failed and no media_url is saved
+        job_fail = SocialJob.objects.create(
+            job_code="JOB-WM-FAIL",
+            transcript="Bail reel",
+            detected_topic="Bail Jurisprudence",
+            status="processing",
+            format="reel",
+            video_duration=10,
+            operation_id="op_wm_fail",
+        )
+        with patch(
+            "automation.services.gemini_service.GeminiService.check_veo_operation_status",
+            return_value=(True, raw_bytes),
+        ), patch(
+            "automation.services.video_service.VideoService.assemble_reel",
+            side_effect=RuntimeError("Simulated FFmpeg failure"),
+        ):
+            resp_fail = self.client.get(f"/api/jobs/{job_fail.job_code}/status/")
+
+        self.assertEqual(resp_fail.status_code, status.HTTP_200_OK)
+        job_fail.refresh_from_db()
+        self.assertEqual(job_fail.status, "failed")
+        self.assertIn("Simulated FFmpeg failure", job_fail.error_message)
+        self.assertFalse(job_fail.media_url)
+
+    def test_content_only_watermark_leaves_outro_untouched(self):
+        """
+        Tests that assemble_reel and exclude_tail_seconds=3.0 watermark AI content
+        while leaving the final 3-second outro completely untouched.
+        """
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        # Test 1: assemble_reel with 2s AI content + 3s outro = 5s total
+        ai_content = self._generate_synthetic_mp4(360, 640, 2.0, with_audio=True)
+        master_bytes, _ = VideoService.assemble_reel(ai_content, total_duration=5)
+        master_meta = VideoService.probe_video_metadata(
+            self._write_temp_mp4(master_bytes), None, ffmpeg_bin=ffmpeg_bin
+        )
+        self.assertAlmostEqual(master_meta["duration"], 5.0, delta=0.4)
+
+        # Outro frames at t=3.5s and t=4.5s should match pure outro card pixels (no watermark text)
+        # while content frame at t=0.5s differs from unwatermarked outro
+        from PIL import Image
+        import io
+        outro_card = Image.open(io.BytesIO(VideoService.get_active_outro_card_bytes())).convert("RGB")
+        frame_outro = Image.open(io.BytesIO(self._extract_frame_bytes(master_bytes, 4.0))).convert("RGB")
+        # Mean pixel difference in center region of outro should be negligible (just H.264 compression)
+        cx, cy = frame_outro.width // 2, frame_outro.height // 2
+        crop_box = (cx - 120, cy - 40, cx + 120, cy + 40)
+        diff = sum(
+            abs(a - b)
+            for p1, p2 in zip(outro_card.crop(crop_box).getdata(), frame_outro.crop(crop_box).getdata())
+            for a, b in zip(p1, p2)
+        ) / (240 * 80 * 3)
+        self.assertLess(diff, 4.0)
+
+        # Test 2: exclude_tail_seconds=3.0 on a 6s pre-stitched video
+        pre_stitched = self._generate_synthetic_mp4(360, 640, 6.0, with_audio=True)
+        wm_content_only = VideoService.apply_advocate_watermark(pre_stitched, exclude_tail_seconds=3.0)
+        # Content at t=1.0s is watermarked
+        self.assertNotEqual(
+            self._extract_frame_bytes(pre_stitched, 1.0),
+            self._extract_frame_bytes(wm_content_only, 1.0),
+        )
+        # Outro at t=4.5s has zero watermark (center crop matches original)
+        f_orig = Image.open(io.BytesIO(self._extract_frame_bytes(pre_stitched, 4.5))).convert("RGB")
+        f_wm = Image.open(io.BytesIO(self._extract_frame_bytes(wm_content_only, 4.5))).convert("RGB")
+        outro_diff = sum(
+            abs(a - b)
+            for p1, p2 in zip(f_orig.crop((60, 280, 300, 360)).getdata(), f_wm.crop((60, 280, 300, 360)).getdata())
+            for a, b in zip(p1, p2)
+        ) / (240 * 80 * 3)
+        self.assertLess(outro_diff, 1.5)
+
+    def _write_temp_mp4(self, data: bytes) -> str:
+        import tempfile
+        f = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
+        f.write(data)
+        f.close()
+        self.addCleanup(lambda: __import__("os").unlink(f.name) if __import__("os").path.exists(f.name) else None)
+        return f.name
