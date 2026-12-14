@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HistoryRecord, PlatformChoice } from '../types';
+import { HistoryRecord, HistorySyncError, HistoryTotals, PlatformChoice } from '../types';
 import {
   X,
   Calendar,
@@ -15,7 +15,39 @@ import {
   Repeat2,
   Trash2,
   Download,
+  RefreshCw,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+
+function parseMetricNumber(value?: string | number | null): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  const raw = String(value).replace(/,/g, '').trim().toUpperCase();
+  if (!raw) return 0;
+  if (raw.endsWith('K')) {
+    const n = parseFloat(raw.slice(0, -1));
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000)) : 0;
+  }
+  if (raw.endsWith('M')) {
+    const n = parseFloat(raw.slice(0, -1));
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000000)) : 0;
+  }
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+function formatCompactNumber(num: number): string {
+  const safe = Number.isFinite(num) ? Math.max(0, num) : 0;
+  if (safe >= 1000000) {
+    return `${(safe / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (safe >= 1000) {
+    return `${(safe / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  return safe.toLocaleString();
+}
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -35,6 +67,11 @@ interface HistoryDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   records: HistoryRecord[];
+  totals?: HistoryTotals;
+  syncErrors?: HistorySyncError[];
+  syncedAt?: string;
+  isRefreshing?: boolean;
+  onRefresh?: () => Promise<void> | void;
   onSelectRecord?: (record: HistoryRecord) => void;
   onRerunTopic?: (topic: string) => void;
   onDeleteRecord?: (recordId: string) => Promise<void> | void;
@@ -44,6 +81,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   isOpen,
   onClose,
   records,
+  totals,
+  syncErrors = [],
+  syncedAt,
+  isRefreshing = false,
+  onRefresh,
   onSelectRecord,
   onRerunTopic,
   onDeleteRecord,
@@ -52,6 +94,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const [showScheduledOnly, setShowScheduledOnly] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [showSyncErrors, setShowSyncErrors] = useState(false);
 
   const handleDownloadMedia = async (item: HistoryRecord) => {
     if (!item.mediaUrl) return;
@@ -92,20 +135,30 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Calculate totals from real records
-  const totalLikes = records.reduce((sum, r) => sum + (r.likes || 0), 0);
-  const totalShares = records.reduce((sum, r) => sum + (r.shares || 0), 0);
-  const totalComments = records.reduce((sum, r) => sum + (r.comments || 0), 0);
-  const totalReachNum = records.reduce((sum, r) => {
-    const raw = String(r.reach || '0').replace(/,/g, '').trim().toUpperCase();
-    if (raw.endsWith('K')) return sum + (parseFloat(raw) || 0) * 1000;
-    if (raw.endsWith('M')) return sum + (parseFloat(raw) || 0) * 1000000;
-    return sum + (parseInt(raw, 10) || 0);
-  }, 0);
-  const totalReachDisplay =
-    totalReachNum >= 1000
-      ? `${(totalReachNum / 1000).toFixed(1).replace(/\.0$/, '')}K`
-      : totalReachNum.toLocaleString();
+  // Calculate totals from filteredRecords (or server-side totals when no scheduled filter is active)
+  const serverBucket = !showScheduledOnly && totals ? totals[filterPlatform] : undefined;
+  const totalLikes = serverBucket
+    ? serverBucket.likes
+    : filteredRecords.reduce((sum, r) => sum + (r.likes || 0), 0);
+  const totalShares = serverBucket
+    ? serverBucket.shares
+    : filteredRecords.reduce((sum, r) => sum + (r.shares || 0), 0);
+  const totalComments = serverBucket
+    ? serverBucket.comments
+    : filteredRecords.reduce((sum, r) => sum + (r.comments || 0), 0);
+  const totalReachNum = serverBucket
+    ? serverBucket.reach
+    : filteredRecords.reduce((sum, r) => sum + (parseMetricNumber(r.reach) || parseMetricNumber(r.views)), 0);
+  const totalReachDisplay = formatCompactNumber(totalReachNum);
+
+  const syncedTimeLabel = syncedAt
+    ? (() => {
+        const d = new Date(syncedAt);
+        return Number.isNaN(d.getTime())
+          ? syncedAt
+          : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      })()
+    : null;
 
   return (
     <AnimatePresence>
@@ -140,17 +193,57 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                   </h3>
                   <p className="text-xs text-[#9AA4B8]">
                     Published broadcasts, likes, shares & engagement
+                    {syncedTimeLabel ? ` · Last synced: ${syncedTimeLabel}` : ''}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={onClose}
-                aria-label="Close History Drawer"
-                className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 transition-colors focus:outline-none"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center space-x-1">
+                {onRefresh && (
+                  <button
+                    type="button"
+                    onClick={() => onRefresh()}
+                    disabled={isRefreshing}
+                    title="Refresh live Meta metrics"
+                    aria-label="Refresh live Meta metrics"
+                    className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#DFBE6E] hover:bg-white/5 transition-colors focus:outline-none disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#C8A24A]' : ''}`} />
+                  </button>
+                )}
+                <button
+                  onClick={onClose}
+                  aria-label="Close History Drawer"
+                  className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 transition-colors focus:outline-none"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
+
+            {syncErrors.length > 0 && (
+              <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-200">
+                <button
+                  type="button"
+                  onClick={() => setShowSyncErrors((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-left"
+                >
+                  <span className="flex items-center space-x-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Some metrics could not be fetched from Meta ({syncErrors.length})</span>
+                  </span>
+                  {showSyncErrors ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+                {showSyncErrors && (
+                  <ul className="mt-1.5 space-y-1 text-[11px] text-amber-200/80 max-h-28 overflow-y-auto pl-5 list-disc">
+                    {syncErrors.map((err, idx) => (
+                      <li key={`${err.job_id}-${idx}`}>
+                        <span className="font-mono text-amber-300">{err.job_id}</span> ({err.platform}): {err.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             {/* Performance Overview Banner */}
             <div className="p-3 sm:p-4 bg-[#111A2E]/70 border-b border-white/[0.06] space-y-2.5">
@@ -180,21 +273,21 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#DFBE6E]">{totalLikes.toLocaleString()}</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#DFBE6E]">{formatCompactNumber(totalLikes)}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Heart className="w-2.5 h-2.5 text-rose-400" />
                     <span>Likes</span>
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalShares.toLocaleString()}</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{formatCompactNumber(totalShares)}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Share2 className="w-2.5 h-2.5 text-[#C8A24A]" />
                     <span>Shares</span>
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalComments.toLocaleString()}</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{formatCompactNumber(totalComments)}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <MessageCircle className="w-2.5 h-2.5 text-cyan-400" />
                     <span>Comments</span>
@@ -379,7 +472,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-rose-400 flex items-center justify-center space-x-1">
                             <Heart className="w-3 h-3 fill-rose-400/40" />
-                            <span>{item.likes?.toLocaleString() || 0}</span>
+                            <span>{formatCompactNumber(item.likes || 0)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Likes</div>
                         </div>
@@ -387,7 +480,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-[#C8A24A] flex items-center justify-center space-x-1">
                             <Share2 className="w-3 h-3" />
-                            <span>{item.shares?.toLocaleString() || 0}</span>
+                            <span>{formatCompactNumber(item.shares || 0)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Shares</div>
                         </div>
@@ -395,7 +488,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-cyan-400 flex items-center justify-center space-x-1">
                             <MessageCircle className="w-3 h-3" />
-                            <span>{item.comments?.toLocaleString() || 0}</span>
+                            <span>{formatCompactNumber(item.comments || 0)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Comments</div>
                         </div>
@@ -403,7 +496,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-[#3FB68B] flex items-center justify-center space-x-1">
                             <Eye className="w-3 h-3" />
-                            <span>{item.reach || item.views || '10K'}</span>
+                            <span>{formatCompactNumber(parseMetricNumber(item.reach) || parseMetricNumber(item.views))}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Reach</div>
                         </div>

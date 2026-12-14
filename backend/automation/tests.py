@@ -142,11 +142,15 @@ class AutomationIntegrationTests(TestCase):
 
         resp = self.client.get("/api/history/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        records = resp.json()
+        payload = resp.json()
+        records = payload["records"]
         self.assertGreaterEqual(len(records), 1)
         first = records[0]
         self.assertIn("title", first)
         self.assertIn("engagement", first)
+        self.assertIn("totals", payload)
+        self.assertIn("sync_errors", payload)
+        self.assertIn("synced_at", payload)
 
     def test_custom_video_duration_bounds(self):
         """Tests that custom reel duration is enforced between 10s and 90s."""
@@ -319,7 +323,7 @@ class AutomationIntegrationTests(TestCase):
         with patch.object(MetaService, "get_history_start_date", return_value=timezone.now() - timedelta(days=10)):
             hist_resp = self.client.get("/api/history/")
         self.assertEqual(hist_resp.status_code, status.HTTP_200_OK)
-        matching = [r for r in hist_resp.json() if r["id"] == "JOB-OLD3D"]
+        matching = [r for r in hist_resp.json()["records"] if r["id"] == "JOB-OLD3D"]
         self.assertEqual(len(matching), 1)
         self.assertTrue(matching[0]["mediaExpired"])
         self.assertEqual(matching[0]["likes"], 340)
@@ -377,7 +381,7 @@ class AutomationIntegrationTests(TestCase):
 
         hist_resp = self.client.get("/api/history/")
         self.assertEqual(hist_resp.status_code, status.HTTP_200_OK)
-        rec = next(r for r in hist_resp.json() if r["id"] == "JOB-BACKFILL1")
+        rec = next(r for r in hist_resp.json()["records"] if r["id"] == "JOB-BACKFILL1")
         self.assertEqual(rec["facebookUrl"], "https://www.facebook.com/page/videos/1122334455/")
         self.assertEqual(rec["instagramUrl"], "https://www.instagram.com/reel/Cxyz123/")
 
@@ -399,7 +403,7 @@ class AutomationIntegrationTests(TestCase):
         )
         resp = self.client.get("/api/history/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        ids = [r["id"] for r in resp.json()]
+        ids = [r["id"] for r in resp.json()["records"]]
         self.assertNotIn("HIST-104", ids)
         self.assertIn("JOB-REAL1", ids)
 
@@ -421,7 +425,7 @@ class AutomationIntegrationTests(TestCase):
 
         resp = self.client.get("/api/history/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        ids = [r["id"] for r in resp.json()]
+        ids = [r["id"] for r in resp.json()["records"]]
         self.assertNotIn("JOB-NOV", ids)
 
     def test_history_timestamp_uses_local_pakistan_timezone(self):
@@ -465,7 +469,7 @@ class AutomationIntegrationTests(TestCase):
 
         hist_resp = self.client.get("/api/history/")
         self.assertEqual(hist_resp.status_code, status.HTTP_200_OK)
-        rec = next(r for r in hist_resp.json() if r["id"] == data["id"])
+        rec = next(r for r in hist_resp.json()["records"] if r["id"] == data["id"])
         self.assertEqual(rec["status"], "Scheduled")
         self.assertTrue(bool(rec["scheduledFor"]))
         self.assertTrue(bool(rec["caption"]))

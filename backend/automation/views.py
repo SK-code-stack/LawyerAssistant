@@ -1,12 +1,18 @@
+import logging
 import os
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from django.db import connection
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 from automation.models import SocialJob, GlobalRateLimitConfig
 from automation.serializers import SocialJobSerializer, HistoryRecordSerializer, QuotaConfigSerializer
@@ -529,12 +535,32 @@ class PublishStatusView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+def _parse_metric_number(value) -> int:
+    """Robustly parses metric strings like '1.2K', '10K', '1,234', '', None into an integer."""
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    raw = str(value).replace(',', '').strip().upper()
+    if not raw:
+        return 0
+    try:
+        if raw.endswith('K'):
+            return max(0, int(float(raw[:-1]) * 1000))
+        if raw.endswith('M'):
+            return max(0, int(float(raw[:-1]) * 1000000))
+        return max(0, int(float(raw)))
+    except (ValueError, TypeError):
+        return 0
+
+
 class HistoryListView(APIView):
     """
     GET /api/history/
     1. Purges published reel videos older than 3 days from Supabase (preserving DB record & stats).
-    2. Syncs live engagement (likes, comments, shares, reach) from Meta Graph API for published posts.
-    3. Returns list of past published/draft records for HistoryDrawer.
+    2. Syncs live engagement (likes, comments, shares, reach/views) from Meta Graph API
+       for all published posts from the last 90 days (capped at 50, 5-min throttle unless ?sync=1).
+    3. Returns records, server-computed totals, sync_errors, and synced_at.
     """
     def get(self, request):
         from datetime import timedelta
@@ -546,44 +572,160 @@ class HistoryListView(APIView):
         SocialJob.objects.filter(Q(created_at__lt=cutoff) | Q(published_at__lt=cutoff)).delete()
 
         force_sync = request.query_params.get('sync') == '1'
-        sync_cutoff = timezone.now() - timedelta(minutes=10)
+        now = timezone.now()
+        sync_cutoff = now - timedelta(minutes=5)
+        ninety_days_ago = now - timedelta(days=90)
         latest_pub = SocialJob.objects.filter(status='published').order_by('-updated_at').first()
         should_sync_meta = force_sync or (latest_pub is not None and latest_pub.updated_at <= sync_cutoff)
+
+        sync_errors: list[dict] = []
 
         # Finalize any in-flight Instagram Reel containers
         for pending_ig_job in SocialJob.objects.filter(status='processing', ig_container_id__isnull=False).exclude(ig_container_id='')[:3]:
             try:
                 MetaService.check_and_publish_ig_container(pending_ig_job)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.exception("IG container check failed for %s: %s", pending_ig_job.job_code, e)
 
         if should_sync_meta:
             try:
                 MetaService.sync_recent_meta_posts(limit=10)
             except Exception as e:
-                print(f"Meta history import notice: {e}")
+                logger.exception("Meta history import failed: %s", e)
+                sync_errors.append({'job_id': 'import', 'platform': 'meta', 'message': str(e)[:180]})
 
             try:
                 MetaService.backfill_published_urls(limit=10)
             except Exception as e:
-                print(f"History link backfill notice: {e}")
+                logger.exception("History link backfill failed: %s", e)
 
-            published_jobs = SocialJob.objects.filter(status='published').order_by('-published_at')[:5]
-            for pub_job in published_jobs:
-                if force_sync or pub_job.updated_at <= sync_cutoff:
+            published_jobs = list(
+                SocialJob.objects.filter(status='published')
+                .filter(Q(published_at__gte=ninety_days_ago) | Q(published_at__isnull=True, created_at__gte=ninety_days_ago))
+                .order_by('-published_at', '-created_at')[:50]
+            )
+            jobs_to_sync = [
+                pub_job for pub_job in published_jobs
+                if force_sync or pub_job.updated_at <= sync_cutoff
+            ]
+
+            if jobs_to_sync:
+                deadline = time.monotonic() + 20.0
+
+                def _sync_worker(pub_job: SocialJob) -> dict:
                     try:
-                        MetaService.sync_job_engagement(pub_job)
-                    except Exception:
-                        pass
+                        return MetaService.sync_job_engagement(pub_job)
+                    finally:
+                        connection.close()
+
+                with ThreadPoolExecutor(max_workers=5) as executor:
+                    futures = {executor.submit(_sync_worker, pj): pj for pj in jobs_to_sync}
+                    for fut, pj in futures.items():
+                        remaining = max(0.5, deadline - time.monotonic())
+                        if time.monotonic() >= deadline:
+                            logger.warning("History sync 20s time budget reached; skipping remaining jobs.")
+                            break
+                        try:
+                            res = fut.result(timeout=remaining)
+                            if isinstance(res, dict) and res.get('errors'):
+                                for err in res['errors']:
+                                    sync_errors.append({
+                                        'job_id': err.get('job_id', pj.job_code),
+                                        'platform': err.get('platform', pj.platform),
+                                        'message': str(err.get('message', 'Unknown Meta error'))[:180],
+                                    })
+                        except Exception as e:
+                            logger.exception("Meta engagement sync failed for %s: %s", pj.job_code, e)
+                            sync_errors.append({
+                                'job_id': pj.job_code,
+                                'platform': pj.platform,
+                                'message': str(e)[:180],
+                            })
 
         try:
             MetaService.cleanup_expired_published_reels(retention_days=3)
         except Exception as e:
-            print(f"Reel cleanup notice: {e}")
+            logger.exception("Reel cleanup failed: %s", e)
 
-        jobs = SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50]
+        jobs = list(SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50])
         serializer = HistoryRecordSerializer(jobs, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+
+        totals = {
+            'all': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
+            'instagram': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
+            'facebook': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
+        }
+        for job in jobs:
+            likes_val = int(job.likes or 0)
+            shares_val = int(job.shares or 0)
+            comments_val = int(job.comments or 0)
+            reach_val = _parse_metric_number(job.reach) or _parse_metric_number(job.views)
+
+            buckets = ['all']
+            if job.platform in ('instagram', 'both'):
+                buckets.append('instagram')
+            if job.platform in ('facebook', 'both'):
+                buckets.append('facebook')
+
+            for b in buckets:
+                totals[b]['likes'] += likes_val
+                totals[b]['shares'] += shares_val
+                totals[b]['comments'] += comments_val
+                totals[b]['reach'] += reach_val
+
+        return Response(
+            {
+                'records': serializer.data,
+                'totals': totals,
+                'sync_errors': sync_errors,
+                'synced_at': timezone.now().isoformat(),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class HistoryDebugView(APIView):
+    """
+    GET /api/history/debug/<job_id>/
+    Authenticated diagnostic endpoint returning raw Graph API responses/errors
+    for a specific job (access tokens redacted).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, job_identifier):
+        job = get_job_by_identifier(job_identifier)
+        if not job:
+            return Response({"error": "Job not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        debug_result = MetaService.sync_job_engagement(job, debug=True)
+        logs = [
+            {
+                'platform': log.platform,
+                'meta_post_id': log.meta_post_id,
+                'status': log.status,
+                'created_at': log.created_at.isoformat() if log.created_at else None,
+            }
+            for log in job.publishing_logs.order_by('-created_at')
+        ]
+        return Response(
+            {
+                'job_code': job.job_code,
+                'platform': job.platform,
+                'status': job.status,
+                'published_at': job.published_at.isoformat() if job.published_at else None,
+                'current_db_metrics': {
+                    'likes': job.likes,
+                    'comments': job.comments,
+                    'shares': job.shares,
+                    'reach': job.reach,
+                    'views': job.views,
+                },
+                'publishing_logs': logs,
+                'graph_api_version': MetaService.GRAPH_API_VERSION,
+                'debug_sync': debug_result,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class QuotaStatusView(APIView):

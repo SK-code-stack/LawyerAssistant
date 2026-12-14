@@ -1,4 +1,4 @@
-import { SocialJob, HistoryRecord, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
+import { SocialJob, HistoryRecord, HistoryResponse, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
 import { parseSpokenCommand, generateMockJob } from './mockData';
 
 const BASE_URL = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/+$/, '');
@@ -496,22 +496,30 @@ export const api = {
   },
 
   /**
-   * Fetches persistent social history records from Neon PostgreSQL.
+   * Fetches persistent social history records and live Meta engagement totals.
    */
-  async fetchHistory(forceSync = false): Promise<HistoryRecord[]> {
+  async fetchHistory(forceSync = false): Promise<HistoryResponse> {
     try {
       const qs = forceSync ? '?sync=1' : '';
       const resp = await authFetch(`${BASE_URL}/api/history/${qs}`);
       if (resp.ok) {
-        const records = await resp.json();
-        if (Array.isArray(records)) {
-          return records;
+        const data = await resp.json();
+        if (Array.isArray(data)) {
+          return { records: data };
+        }
+        if (data && Array.isArray(data.records)) {
+          return {
+            records: data.records,
+            totals: data.totals,
+            sync_errors: Array.isArray(data.sync_errors) ? data.sync_errors : [],
+            synced_at: data.synced_at,
+          };
         }
       }
     } catch (err) {
       console.warn('Fetch history warning:', err);
     }
-    return [];
+    return { records: [], sync_errors: [] };
   },
 
   /**

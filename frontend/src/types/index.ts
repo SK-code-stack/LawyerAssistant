@@ -105,3 +105,29 @@ export interface HistoryRecord {
   mediaExpiresAt?: string | null;
 }
 
+export interface HistorySyncError {
+  job_id: string;
+  platform: string;
+  message: string;
+}
+
+export interface HistoryTotalsBucket {
+  likes: number;
+  shares: number;
+  comments: number;
+  reach: number;
+}
+
+export interface HistoryTotals {
+  all: HistoryTotalsBucket;
+  instagram: HistoryTotalsBucket;
+  facebook: HistoryTotalsBucket;
+}
+
+export interface HistoryResponse {
+  records: HistoryRecord[];
+  totals?: HistoryTotals;
+  sync_errors?: HistorySyncError[];
+  synced_at?: string;
+}
+

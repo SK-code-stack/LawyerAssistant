@@ -8,6 +8,8 @@ import {
   ScheduleChoice,
   SocialJob,
   HistoryRecord,
+  HistorySyncError,
+  HistoryTotals,
 } from './types';
 import { parseSpokenCommand, generateMockJob } from './services/mockData';
 import {
@@ -64,7 +66,28 @@ export function App() {
 
   // History & Settings Modals
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
+  const [historyTotals, setHistoryTotals] = useState<HistoryTotals | undefined>(undefined);
+  const [historySyncErrors, setHistorySyncErrors] = useState<HistorySyncError[]>([]);
+  const [historySyncedAt, setHistorySyncedAt] = useState<string | undefined>(undefined);
+  const [isHistoryRefreshing, setIsHistoryRefreshing] = useState<boolean>(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+
+  const refreshHistory = useCallback(async (forceSync = false) => {
+    setIsHistoryRefreshing(true);
+    try {
+      const res = await api.fetchHistory(forceSync);
+      setHistoryList(res.records);
+      setHistoryTotals(res.totals);
+      setHistorySyncErrors(res.sync_errors || []);
+      if (res.synced_at) {
+        setHistorySyncedAt(res.synced_at);
+      }
+    } catch (err) {
+      console.warn('History refresh warning:', err);
+    } finally {
+      setIsHistoryRefreshing(false);
+    }
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [outroAddsExtra, setOutroAddsExtra] = useState<boolean>(true);
 
@@ -154,7 +177,7 @@ export function App() {
     const runScheduledCheck = () => {
       api.processScheduledJobs().then((res) => {
         if (res.count > 0) {
-          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+          refreshHistory(true);
         }
       }).catch(() => {});
     };
@@ -183,15 +206,12 @@ export function App() {
     };
     (window as any).__openHistory = () => {
       setIsHistoryOpen(true);
+      refreshHistory(true);
     };
 
     // Load persistent history and admin config from Django Neon backend once authenticated
     if (!authUser) return;
-    api.fetchHistory().then((records) => {
-      if (records && records.length > 0) {
-        setHistoryList(records);
-      }
-    }).catch(console.warn);
+    refreshHistory(false);
     api.fetchQuota().then((q) => {
       if (q?.config && typeof q.config.outro_adds_extra_duration === 'boolean') {
         setOutroAddsExtra(q.config.outro_adds_extra_duration);
@@ -350,7 +370,7 @@ export function App() {
         setShowWorkFloor(false);
         setActiveJob(null);
         setOrbState('idle');
-        api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        refreshHistory(true);
         setErrorState({
           type: 'general',
           message: `Scheduled for ${updatedJob.scheduledTimeText || 'selected time'}. It will generate and publish automatically without further approval.`,
@@ -451,7 +471,7 @@ export function App() {
     setHistoryList((prev) => [newRecord, ...prev]);
 
     // Refresh from database
-    api.fetchHistory().then(setHistoryList).catch(console.warn);
+    refreshHistory(false);
     return true;
   };
 
@@ -575,11 +595,7 @@ export function App() {
         onGoHome={handleDismissToCommandDesk}
         onOpenHistory={() => {
           setIsHistoryOpen(true);
-          api.fetchHistory(true).then((records) => {
-            if (records) {
-              setHistoryList(records);
-            }
-          }).catch(console.warn);
+          refreshHistory(true);
         }}
         onOpenSettings={() => setIsSettingsOpen(true)}
         historyCount={historyList.length}
@@ -731,7 +747,7 @@ export function App() {
                     setShowPreview(false);
                     setActiveJob(null);
                     setOrbState('idle');
-                    api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+                    refreshHistory(true);
                     setErrorState({
                       type: 'general',
                       message: `Scheduled for ${scheduledJob.scheduledTimeText || `${customDate} ${customTime}`}. It will publish automatically at that time.`,
@@ -771,6 +787,11 @@ export function App() {
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         records={historyList}
+        totals={historyTotals}
+        syncErrors={historySyncErrors}
+        syncedAt={historySyncedAt}
+        isRefreshing={isHistoryRefreshing}
+        onRefresh={() => refreshHistory(true)}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
         onDeleteRecord={async (recordId) => {
@@ -807,7 +828,7 @@ export function App() {
             type: 'general',
             message: `Prompt saved & scheduled for ${scheduledLabel} (Status: Pending in History).`,
           });
-          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+          refreshHistory(true);
         }}
       />
     </div>
