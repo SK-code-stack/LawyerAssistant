@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HistoryRecord, PlatformChoice } from '../types';
+import { HistoryDeleteResult, HistoryRecord, HistorySyncError, HistoryTotals, PlatformChoice } from '../types';
+import { api } from '../services/api';
 import {
   X,
   Calendar,
@@ -15,7 +16,39 @@ import {
   Repeat2,
   Trash2,
   Download,
+  RefreshCw,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
+
+function parseMetricNumber(value?: string | number | null): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  const raw = String(value).replace(/,/g, '').trim().toUpperCase();
+  if (!raw) return 0;
+  if (raw.endsWith('K')) {
+    const n = parseFloat(raw.slice(0, -1));
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000)) : 0;
+  }
+  if (raw.endsWith('M')) {
+    const n = parseFloat(raw.slice(0, -1));
+    return Number.isFinite(n) ? Math.max(0, Math.round(n * 1000000)) : 0;
+  }
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+}
+
+function formatCompactNumber(num: number): string {
+  const safe = Number.isFinite(num) ? Math.max(0, num) : 0;
+  if (safe >= 1000000) {
+    return `${(safe / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (safe >= 1000) {
+    return `${(safe / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  return safe.toLocaleString();
+}
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -35,33 +68,88 @@ interface HistoryDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   records: HistoryRecord[];
+  totals?: HistoryTotals;
+  syncErrors?: HistorySyncError[];
+  syncedAt?: string;
+  isRefreshing?: boolean;
+  onRefresh?: () => Promise<void> | void;
+  onSilentRefresh?: () => Promise<void> | void;
   onSelectRecord?: (record: HistoryRecord) => void;
   onRerunTopic?: (topic: string) => void;
   onDeleteRecord?: (recordId: string) => Promise<void> | void;
+  onDeleteHistoryRecord?: (recordId: string, deleteFromFacebook: boolean) => Promise<HistoryDeleteResult>;
 }
 
 export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   isOpen,
   onClose,
   records,
+  totals,
+  syncErrors = [],
+  syncedAt,
+  isRefreshing = false,
+  onRefresh,
+  onSilentRefresh,
   onSelectRecord,
   onRerunTopic,
   onDeleteRecord,
+  onDeleteHistoryRecord,
 }) => {
   const [filterPlatform, setFilterPlatform] = useState<'all' | 'instagram' | 'facebook'>('all');
   const [showScheduledOnly, setShowScheduledOnly] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [noMediaIds, setNoMediaIds] = useState<Record<string, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<HistoryRecord | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [showSyncErrors, setShowSyncErrors] = useState(false);
+  const [showErrorDetails, setShowErrorDetails] = useState(false);
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!isOpen || !onSilentRefresh) return;
+    const timer = window.setInterval(() => {
+      onSilentRefresh();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, onSilentRefresh]);
+
+  const formatSyncErrorSummary = (err: HistorySyncError): string => {
+    const plat =
+      err.platform === 'instagram'
+        ? 'Instagram'
+        : err.platform === 'facebook'
+        ? 'Facebook'
+        : 'Meta';
+    if (err.kind === 'token' || err.code === 190) {
+      return `${plat} token expired or invalid`;
+    }
+    if (err.kind === 'permission' || err.code === 10 || err.code === 200 || err.code === 3) {
+      return `${plat} insights: permission missing (${err.needs || 'insights permission'})`;
+    }
+    return `${plat} sync error${err.code ? ` (#${err.code})` : ''}`;
+  };
+
+  const isMediaUnavailable = (item: HistoryRecord): boolean => {
+    if (noMediaIds[item.id]) return true;
+    return item.mediaType === 'none' && !item.mediaUrl && !item.facebookUrl && !item.instagramUrl;
+  };
 
   const handleDownloadMedia = async (item: HistoryRecord) => {
-    if (!item.mediaUrl) return;
+    if (isMediaUnavailable(item)) return;
     setDownloadingId(item.id);
-    const ext = item.mediaType === 'video' || item.mediaUrl.toLowerCase().includes('.mp4') ? 'mp4' : 'png';
-    const filename = `${item.id || 'reel'}.${ext}`;
     try {
-      const resp = await fetch(item.mediaUrl);
-      if (!resp.ok) throw new Error('Download failed');
-      const blob = await resp.blob();
+      const { blob, filename } = await api.downloadHistoryMedia(item.id);
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
@@ -70,10 +158,33 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-    } catch {
-      window.open(item.mediaUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: any) {
+      if (err?.status === 404 || String(err?.message || '').toLowerCase().includes('no downloadable media')) {
+        setNoMediaIds((prev) => ({ ...prev, [item.id]: true }));
+      }
+      showToast('error', err?.message || 'Could not download media for this post.');
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const handleConfirmHistoryDelete = async (deleteFromFacebook: boolean) => {
+    if (!deleteTarget || !onDeleteHistoryRecord) return;
+    setDeletingId(deleteTarget.id);
+    setDeleteModalError(null);
+    try {
+      const res = await onDeleteHistoryRecord(deleteTarget.id, deleteFromFacebook);
+      const parts = ['Removed from history.'];
+      if (res.facebook === 'deleted') parts.push('Facebook post deleted.');
+      if (res.instagram === 'not_supported') parts.push('Instagram: delete manually.');
+      setDeleteTarget(null);
+      showToast('success', parts.join(' '));
+    } catch (err: any) {
+      const msg = err?.message || 'Could not delete post.';
+      setDeleteModalError(msg);
+      showToast('error', msg);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -92,20 +203,58 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Calculate totals from real records
-  const totalLikes = records.reduce((sum, r) => sum + (r.likes || 0), 0);
-  const totalShares = records.reduce((sum, r) => sum + (r.shares || 0), 0);
-  const totalComments = records.reduce((sum, r) => sum + (r.comments || 0), 0);
-  const totalReachNum = records.reduce((sum, r) => {
-    const raw = String(r.reach || '0').replace(/,/g, '').trim().toUpperCase();
-    if (raw.endsWith('K')) return sum + (parseFloat(raw) || 0) * 1000;
-    if (raw.endsWith('M')) return sum + (parseFloat(raw) || 0) * 1000000;
-    return sum + (parseInt(raw, 10) || 0);
-  }, 0);
-  const totalReachDisplay =
-    totalReachNum >= 1000
-      ? `${(totalReachNum / 1000).toFixed(1).replace(/\.0$/, '')}K`
-      : totalReachNum.toLocaleString();
+  // Single source of truth for per-post metrics (respects active platform filter when breakdown exists)
+  const getActivePlatformSlice = (r: HistoryRecord) => {
+    if (filterPlatform !== 'all' && r.platform === 'both' && r.platformMetrics) {
+      return r.platformMetrics[filterPlatform] || null;
+    }
+    return null;
+  };
+  const getPostLikes = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.likes !== undefined ? slice.likes : r.likes) || 0;
+  };
+  const getPostShares = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.shares !== undefined ? slice.shares : r.shares) || 0;
+  };
+  const getPostComments = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.comments !== undefined ? slice.comments : r.comments) || 0;
+  };
+  const getPostViews = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    if (slice && (slice.views !== undefined || slice.reach !== undefined)) {
+      return parseMetricNumber(slice.views) || parseMetricNumber(slice.reach);
+    }
+    return parseMetricNumber(r.views) || parseMetricNumber(r.reach);
+  };
+
+  // Top cards always equal the sum of the visible per-post values for the current filter
+  const publishedFiltered = filteredRecords.filter((r) => r.status === 'Published');
+  const totalLikes = publishedFiltered.reduce((sum, r) => sum + getPostLikes(r), 0);
+  const totalShares = publishedFiltered.reduce((sum, r) => sum + getPostShares(r), 0);
+  const totalComments = publishedFiltered.reduce((sum, r) => sum + getPostComments(r), 0);
+  const totalViewsNum = publishedFiltered.reduce((sum, r) => sum + getPostViews(r), 0);
+  const allPermissionMissing =
+    publishedFiltered.length > 0 &&
+    publishedFiltered.every((r) => r.insights_status === 'permission_missing');
+  const topMissingNeeds =
+    publishedFiltered.find((r) => r.needs)?.needs ||
+    (filterPlatform === 'instagram' ? 'instagram_manage_insights' : 'read_insights');
+  const topMissingTooltip = `Needs ${topMissingNeeds} permission`;
+  const topViewsNA = allPermissionMissing && totalViewsNum === 0;
+  const topSharesNA = allPermissionMissing && totalShares === 0;
+  const totalViewsDisplay = topViewsNA ? 'N/A' : formatCompactNumber(totalViewsNum);
+
+  const syncedTimeLabel = syncedAt
+    ? (() => {
+        const d = new Date(syncedAt);
+        return Number.isNaN(d.getTime())
+          ? syncedAt
+          : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      })()
+    : null;
 
   return (
     <AnimatePresence>
@@ -140,17 +289,77 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                   </h3>
                   <p className="text-xs text-[#9AA4B8]">
                     Published broadcasts, likes, shares & engagement
+                    {syncedTimeLabel ? ` · Last synced: ${syncedTimeLabel}` : ''}
                   </p>
                 </div>
               </div>
-              <button
-                onClick={onClose}
-                aria-label="Close History Drawer"
-                className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 transition-colors focus:outline-none"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center space-x-1">
+                {onRefresh && (
+                  <button
+                    type="button"
+                    onClick={() => onRefresh()}
+                    disabled={isRefreshing}
+                    title="Refresh live Meta metrics"
+                    aria-label="Refresh live Meta metrics"
+                    className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#DFBE6E] hover:bg-white/5 transition-colors focus:outline-none disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#C8A24A]' : ''}`} />
+                  </button>
+                )}
+                <button
+                  onClick={onClose}
+                  aria-label="Close History Drawer"
+                  className="p-2 rounded-lg text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 transition-colors focus:outline-none"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
+
+            {syncErrors.length > 0 && (
+              <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-200">
+                <button
+                  type="button"
+                  onClick={() => setShowSyncErrors((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-left"
+                >
+                  <span className="flex items-center space-x-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>
+                      Some metrics unavailable ({syncErrors.length}{' '}
+                      {syncErrors.length === 1 ? 'issue' : 'issues'})
+                    </span>
+                  </span>
+                  {showSyncErrors ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+                {showSyncErrors && (
+                  <div className="mt-1.5 space-y-1.5">
+                    <ul className="space-y-1 text-[11px] text-amber-200/90 pl-5 list-disc">
+                      {syncErrors.map((err, idx) => (
+                        <li key={`${err.platform}-${err.code ?? 'x'}-${idx}`}>
+                          <span>{formatSyncErrorSummary(err)}</span>
+                          {showErrorDetails && (
+                            <div className="text-[10px] text-amber-200/70 font-mono mt-0.5 break-words">
+                              {err.message}
+                              {err.job_codes && err.job_codes.length > 0
+                                ? ` [${err.job_codes.join(', ')}${(err.count || 0) > err.job_codes.length ? ', ...' : ''}]`
+                                : ''}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      onClick={() => setShowErrorDetails((prev) => !prev)}
+                      className="text-[10px] text-amber-300 underline hover:text-amber-100 ml-5"
+                    >
+                      {showErrorDetails ? 'Hide details' : 'Details'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Performance Overview Banner */}
             <div className="p-3 sm:p-4 bg-[#111A2E]/70 border-b border-white/[0.06] space-y-2.5">
@@ -172,29 +381,37 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                 </span>
               </button>
               <div className="grid grid-cols-4 gap-2 text-center">
-                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalReachDisplay}</div>
+                <div
+                  className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]"
+                  title={topViewsNA ? topMissingTooltip : undefined}
+                >
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalViewsDisplay}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Eye className="w-2.5 h-2.5 text-[#3FB68B]" />
-                    <span>Reach</span>
+                    <span>Views</span>
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#DFBE6E]">{totalLikes.toLocaleString()}</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#DFBE6E]">{formatCompactNumber(totalLikes)}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Heart className="w-2.5 h-2.5 text-rose-400" />
                     <span>Likes</span>
                   </div>
                 </div>
-                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalShares.toLocaleString()}</div>
+                <div
+                  className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]"
+                  title={topSharesNA ? topMissingTooltip : undefined}
+                >
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">
+                    {topSharesNA ? 'N/A' : formatCompactNumber(totalShares)}
+                  </div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Share2 className="w-2.5 h-2.5 text-[#C8A24A]" />
                     <span>Shares</span>
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalComments.toLocaleString()}</div>
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{formatCompactNumber(totalComments)}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <MessageCircle className="w-2.5 h-2.5 text-cyan-400" />
                     <span>Comments</span>
@@ -373,21 +590,36 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       </div>
                     )}
 
-                    {/* Engagement / Likes / Shares / Comments Cards */}
-                    {item.status === 'Published' && (
+                    {/* Engagement / Likes / Shares / Comments / Views Cards */}
+                    {item.status === 'Published' && (() => {
+                      const itemPermMissing = item.insights_status === 'permission_missing';
+                      const itemNeeds =
+                        item.needs ||
+                        (item.platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights');
+                      const itemTooltip = `Needs ${itemNeeds} permission`;
+                      const itemLikesNum = getPostLikes(item);
+                      const itemSharesNum = getPostShares(item);
+                      const itemCommentsNum = getPostComments(item);
+                      const itemViewsNum = getPostViews(item);
+                      const showViewsNA = itemPermMissing && itemViewsNum === 0;
+                      const showSharesNA = itemPermMissing && itemSharesNum === 0;
+                      return (
                       <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/[0.06] text-center text-[11px]">
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-rose-400 flex items-center justify-center space-x-1">
                             <Heart className="w-3 h-3 fill-rose-400/40" />
-                            <span>{item.likes?.toLocaleString() || 0}</span>
+                            <span>{formatCompactNumber(itemLikesNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Likes</div>
                         </div>
 
-                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                        <div
+                          className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]"
+                          title={showSharesNA ? itemTooltip : undefined}
+                        >
                           <div className="font-bold text-[#C8A24A] flex items-center justify-center space-x-1">
                             <Share2 className="w-3 h-3" />
-                            <span>{item.shares?.toLocaleString() || 0}</span>
+                            <span>{showSharesNA ? 'N/A' : formatCompactNumber(itemSharesNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Shares</div>
                         </div>
@@ -395,20 +627,53 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-cyan-400 flex items-center justify-center space-x-1">
                             <MessageCircle className="w-3 h-3" />
-                            <span>{item.comments?.toLocaleString() || 0}</span>
+                            <span>{formatCompactNumber(itemCommentsNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Comments</div>
                         </div>
 
-                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                        <div
+                          className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]"
+                          title={showViewsNA ? itemTooltip : undefined}
+                        >
                           <div className="font-bold text-[#3FB68B] flex items-center justify-center space-x-1">
                             <Eye className="w-3 h-3" />
-                            <span>{item.reach || item.views || '10K'}</span>
+                            <span>{showViewsNA ? 'N/A' : formatCompactNumber(itemViewsNum)}</span>
                           </div>
-                          <div className="text-[9px] text-[#9AA4B8]">Reach</div>
+                          <div className="text-[9px] text-[#9AA4B8]">Views</div>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
+
+                    {item.status === 'Published' &&
+                      filterPlatform === 'all' &&
+                      item.platform === 'both' &&
+                      item.platformMetrics &&
+                      (item.platformMetrics.facebook || item.platformMetrics.instagram) && (
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#9AA4B8] px-1">
+                          {item.platformMetrics.facebook && (
+                            <span>
+                              FB: {formatCompactNumber(item.platformMetrics.facebook.likes || 0)} likes ·{' '}
+                              {formatCompactNumber(
+                                parseMetricNumber(item.platformMetrics.facebook.views) ||
+                                  parseMetricNumber(item.platformMetrics.facebook.reach)
+                              )}{' '}
+                              views
+                            </span>
+                          )}
+                          {item.platformMetrics.instagram && (
+                            <span>
+                              IG: {formatCompactNumber(item.platformMetrics.instagram.likes || 0)} likes ·{' '}
+                              {formatCompactNumber(
+                                parseMetricNumber(item.platformMetrics.instagram.views) ||
+                                  parseMetricNumber(item.platformMetrics.instagram.reach)
+                              )}{' '}
+                              views
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                     {/* Action buttons */}
                     <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px]">
@@ -416,18 +681,26 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         {item.format.toUpperCase()} · {item.platform === 'both' ? 'IG + FB' : item.platform.toUpperCase()}
                       </span>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        {item.status === 'Published' && item.mediaUrl && !item.mediaExpired && (
-                          <button
-                            type="button"
-                            disabled={downloadingId === item.id}
-                            onClick={() => handleDownloadMedia(item)}
-                            className="text-[#3FB68B] hover:text-[#5eead4] flex items-center space-x-1 px-2.5 py-1 rounded bg-[#3FB68B]/10 hover:bg-[#3FB68B]/20 border border-[#3FB68B]/30 transition-colors disabled:opacity-50"
-                            title="Download published reel/media"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>{downloadingId === item.id ? 'Saving...' : 'Download'}</span>
-                          </button>
-                        )}
+                        {item.status === 'Published' && (() => {
+                          const unavailable = isMediaUnavailable(item);
+                          const isDownloading = downloadingId === item.id;
+                          return (
+                            <button
+                              type="button"
+                              disabled={unavailable || isDownloading}
+                              onClick={() => handleDownloadMedia(item)}
+                              className="text-[#3FB68B] hover:text-[#5eead4] flex items-center space-x-1 px-2.5 py-1 rounded bg-[#3FB68B]/10 hover:bg-[#3FB68B]/20 border border-[#3FB68B]/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={unavailable ? 'No downloadable media for this post' : 'Download published media'}
+                            >
+                              {isDownloading ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              <span>{isDownloading ? 'Saving...' : 'Download'}</span>
+                            </button>
+                          );
+                        })()}
                         {(item.status === 'Pending' || item.status === 'Scheduled' || item.status === 'Failed') && onDeleteRecord && (
                           <button
                             type="button"
@@ -442,6 +715,21 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             }}
                             className="text-rose-400 hover:text-rose-300 flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors disabled:opacity-50"
                             title="Delete scheduled reel and free this day's slot"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{deletingId === item.id ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        )}
+                        {item.status !== 'Pending' && item.status !== 'Scheduled' && item.status !== 'Failed' && onDeleteHistoryRecord && (
+                          <button
+                            type="button"
+                            disabled={deletingId === item.id}
+                            onClick={() => {
+                              setDeleteModalError(null);
+                              setDeleteTarget(item);
+                            }}
+                            className="text-rose-400 hover:text-rose-300 flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors disabled:opacity-50"
+                            title="Delete from history or Facebook"
                           >
                             <Trash2 className="w-3 h-3" />
                             <span>{deletingId === item.id ? 'Deleting...' : 'Delete'}</span>
@@ -480,10 +768,95 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               )}
             </div>
 
+            {/* Toast Notification */}
+            {toast && (
+              <div
+                className={`mx-4 mb-2 px-3 py-2 rounded-lg border text-xs flex items-center justify-between ${
+                  toast.type === 'error'
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                }`}
+              >
+                <span>{toast.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  className="ml-2 text-current opacity-70 hover:opacity-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Drawer Footer */}
             <div className="p-4 border-t border-white/[0.08] bg-[#111A2E] text-center text-[11px] text-[#9AA4B8]">
               High Court Bar Association Lahore Archive · Connected to Meta Graph API
             </div>
+
+            {/* In-App Delete Confirmation Modal */}
+            {deleteTarget && (
+              <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="w-full max-w-sm rounded-xl bg-[#111A2E] border border-white/10 shadow-2xl p-4 space-y-3">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h4 className="font-serif text-base font-semibold text-[#F3EEE3]">Delete Post</h4>
+                      <p className="text-xs text-[#9AA4B8] mt-0.5 line-clamp-2">{deleteTarget.title}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => setDeleteTarget(null)}
+                      className="p-1 rounded text-[#9AA4B8] hover:text-[#F3EEE3] disabled:opacity-50"
+                      aria-label="Close delete confirmation"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {(deleteTarget.platform === 'instagram' || deleteTarget.platform === 'both') && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200">
+                      Instagram does not allow deleting posts through the API. Delete it manually in the Instagram app.
+                    </div>
+                  )}
+
+                  {deleteModalError && (
+                    <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-200">
+                      {deleteModalError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col space-y-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => handleConfirmHistoryDelete(false)}
+                      className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-[#16223A] hover:bg-[#1C2B4A] text-[#F3EEE3] border border-white/10 transition-colors disabled:opacity-50"
+                    >
+                      {deletingId === deleteTarget.id ? 'Deleting...' : 'Remove from history only'}
+                    </button>
+                    {(deleteTarget.platform === 'facebook' || deleteTarget.platform === 'both') && (
+                      <button
+                        type="button"
+                        disabled={deletingId === deleteTarget.id}
+                        onClick={() => handleConfirmHistoryDelete(true)}
+                        className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 transition-colors disabled:opacity-50"
+                      >
+                        {deletingId === deleteTarget.id ? 'Deleting...' : 'Also delete from Facebook'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => setDeleteTarget(null)}
+                      className="w-full py-1.5 px-3 rounded-lg text-xs text-[#9AA4B8] hover:text-[#F3EEE3] transition-colors disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </motion.div>
         </>
       )}

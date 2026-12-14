@@ -1,15 +1,84 @@
-# Monorepo ignores
+# ==============================================================================
+# Python & Virtual Environments
+# ==============================================================================
 venv/
+*/venv/
+backend/venv/
 .venv/
-node_modules/
-dist/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Byte-compiled / optimized files
+__pycache__/
+*/__pycache__/
+*.py[cod]
+*$py.class
+
+# ==============================================================================
+# Django Local Data & Media
+# ==============================================================================
+*.sqlite3
+*.sqlite3-journal
+db.sqlite3
+/backend/db.sqlite3
+media/
+backend/media/
+staticfiles/
+backend/staticfiles/
+
+# ==============================================================================
+# Environment Variables & Secrets
+# ==============================================================================
 .env
 .env.*
+env.txt
+backend/.env
+frontend/.env
 *.env
 !.env.example
-__pycache__/
-*.py[cod]
-db.sqlite3
-media/
+!backend/.env.example
+!frontend/.env.example
+
+# ==============================================================================
+# Node.js & Frontend Build Outputs
+# ==============================================================================
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Package manager logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ==============================================================================
+# Vercel & Deployment Caches
+# ==============================================================================
 .vercel/
-env.txt
+frontend/.vercel/
+backend/.vercel/
+
+# ==============================================================================
+# IDEs & Operating System Files
+# ==============================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   OrbState,
@@ -8,9 +8,21 @@ import {
   ScheduleChoice,
   SocialJob,
   HistoryRecord,
+  HistorySyncError,
+  HistoryTotals,
 } from './types';
 import { parseSpokenCommand, generateMockJob } from './services/mockData';
-import { api, ActiveJobError, QuotaExceededError } from './services/api';
+import {
+  api,
+  ActiveJobError,
+  QuotaExceededError,
+  AuthUser,
+  getAccessToken,
+  getRefreshToken,
+  getStoredUser,
+  clearAuthSession,
+} from './services/api';
+import { AuthScreen } from './components/AuthScreen';
 import {
   startListening,
   stopListening,
@@ -27,8 +39,16 @@ import { HistoryDrawer } from './components/HistoryDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { QuotaScheduleModal } from './components/QuotaScheduleModal';
 import { ErrorBanner } from './components/ErrorBanner';
+import { useNavigationHistory, NavScreenId } from './hooks/useNavigationHistory';
 
 export function App() {
+  // Authentication state
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getStoredUser());
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() =>
+    Boolean(getAccessToken() || getRefreshToken())
+  );
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
   // Main state machine
   const [orbState, setOrbState] = useState<OrbState>('idle');
   const [micVolume, setMicVolume] = useState<number>(0);
@@ -47,9 +67,102 @@ export function App() {
 
   // History & Settings Modals
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
+  const [historyTotals, setHistoryTotals] = useState<HistoryTotals | undefined>(undefined);
+  const [historySyncErrors, setHistorySyncErrors] = useState<HistorySyncError[]>([]);
+  const [historySyncedAt, setHistorySyncedAt] = useState<string | undefined>(undefined);
+  const [isHistoryRefreshing, setIsHistoryRefreshing] = useState<boolean>(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const isHistoryFetchingRef = useRef<boolean>(false);
+
+  const refreshHistory = useCallback(async (forceSync = false, silent = false) => {
+    if (isHistoryFetchingRef.current) return;
+    isHistoryFetchingRef.current = true;
+    if (!silent) {
+      setIsHistoryRefreshing(true);
+    }
+    try {
+      const res = await api.fetchHistory(forceSync);
+      setHistoryList(res.records);
+      setHistoryTotals(res.totals);
+      setHistorySyncErrors(res.sync_errors || []);
+      if (res.synced_at) {
+        setHistorySyncedAt(res.synced_at);
+      }
+    } catch (err) {
+      console.warn('History refresh warning:', err);
+    } finally {
+      isHistoryFetchingRef.current = false;
+      if (!silent) {
+        setIsHistoryRefreshing(false);
+      }
+    }
+  }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [outroAddsExtra, setOutroAddsExtra] = useState<boolean>(true);
+  const [leaveConfirmScreen, setLeaveConfirmScreen] = useState<NavScreenId | null>(null);
+  const previewDirtyRef = useRef<boolean>(false);
+  const previewBusyRef = useRef<boolean>(false);
+  const activeJobStatusRef = useRef<string | undefined>(undefined);
+  activeJobStatusRef.current = activeJob?.status;
+
+  const handleRestoreScreen = useCallback((targetScreen: NavScreenId, fromScreen: NavScreenId) => {
+    voiceService.stopSpeaking();
+    if (fromScreen === 'history') setIsHistoryOpen(false);
+    if (fromScreen === 'settings') setIsSettingsOpen(false);
+    if (fromScreen === 'quota') setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+
+    if (targetScreen === 'home') {
+      setIsHistoryOpen(false);
+      setIsSettingsOpen(false);
+      setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+      setShowConfirmation(false);
+      setShowWorkFloor(false);
+      setShowPreview(false);
+      setOrbState('idle');
+    } else if (targetScreen === 'confirmation') {
+      setShowPreview(false);
+      setShowWorkFloor(false);
+      setShowConfirmation(true);
+    } else if (targetScreen === 'workfloor') {
+      setShowPreview(false);
+      setShowConfirmation(false);
+      setShowWorkFloor(true);
+    } else if (targetScreen === 'preview') {
+      setShowConfirmation(false);
+      setShowWorkFloor(false);
+      setShowPreview(true);
+      setOrbState('done');
+    } else if (targetScreen === 'history') {
+      setIsHistoryOpen(true);
+    } else if (targetScreen === 'settings') {
+      setIsSettingsOpen(true);
+    }
+  }, []);
+
+  const shouldConfirmLeave = useCallback((screen: NavScreenId) => {
+    if (screen === 'preview') {
+      return previewDirtyRef.current || previewBusyRef.current;
+    }
+    if (screen === 'history') {
+      return isHistoryFetchingRef.current;
+    }
+    if (screen === 'workfloor') {
+      return activeJobStatusRef.current === 'processing';
+    }
+    return false;
+  }, []);
+
+  const {
+    currentScreen,
+    canGoBack,
+    navigateTo,
+    goBack,
+    resetToHome,
+  } = useNavigationHistory({
+    onRestoreScreen: handleRestoreScreen,
+    shouldConfirmLeave,
+    onRequestLeaveConfirm: (screen) => setLeaveConfirmScreen(screen),
+  });
 
   // Quota Limit -> Schedule Pending Modal
   const [quotaModalState, setQuotaModalState] = useState<{
@@ -88,8 +201,10 @@ export function App() {
           handleSubmitListening();
         }
       } else if (e.code === 'Escape') {
-        if (isHistoryOpen) {
-          setIsHistoryOpen(false);
+        if (leaveConfirmScreen) {
+          setLeaveConfirmScreen(null);
+        } else if (canGoBack) {
+          goBack();
         } else if (orbState === 'listening') {
           handleCancelListening();
         }
@@ -98,21 +213,53 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [orbState, isHistoryOpen]);
+  }, [orbState, canGoBack, goBack, leaveConfirmScreen]);
+
+  // Verify JWT session on mount & listen for expired/blacklisted token events
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      clearAuthSession();
+      setAuthUser(null);
+      setSessionNotice('Your session has expired or was signed out. Please sign in again.');
+    };
+    window.addEventListener('auth:expired', handleAuthExpired);
+
+    if (getAccessToken() || getRefreshToken()) {
+      api.fetchMe()
+        .then((user) => {
+          if (user) {
+            setAuthUser(user);
+          } else {
+            clearAuthSession();
+            setAuthUser(null);
+          }
+        })
+        .catch(() => {
+          clearAuthSession();
+          setAuthUser(null);
+        })
+        .finally(() => setIsAuthChecking(false));
+    } else {
+      setIsAuthChecking(false);
+    }
+
+    return () => window.removeEventListener('auth:expired', handleAuthExpired);
+  }, []);
 
   // Periodically trigger due scheduled jobs (when app is open) so scheduled reels auto-generate & publish
   useEffect(() => {
+    if (!authUser) return;
     const runScheduledCheck = () => {
       api.processScheduledJobs().then((res) => {
         if (res.count > 0) {
-          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+          refreshHistory(true);
         }
       }).catch(() => {});
     };
     runScheduledCheck();
     const timer = window.setInterval(runScheduledCheck, 30000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [authUser]);
 
   // Automated testing / screenshot hooks
   useEffect(() => {
@@ -131,23 +278,23 @@ export function App() {
       setShowWorkFloor(false);
       setShowPreview(true);
       setOrbState('done');
+      navigateTo('preview');
     };
     (window as any).__openHistory = () => {
       setIsHistoryOpen(true);
+      navigateTo('history');
+      refreshHistory(true);
     };
 
-    // Load persistent history and admin config from Django Neon backend on mount
-    api.fetchHistory().then((records) => {
-      if (records && records.length > 0) {
-        setHistoryList(records);
-      }
-    }).catch(console.warn);
+    // Load persistent history and admin config from Django Neon backend once authenticated
+    if (!authUser) return;
+    refreshHistory(false);
     api.fetchQuota().then((q) => {
       if (q?.config && typeof q.config.outro_adds_extra_duration === 'boolean') {
         setOutroAddsExtra(q.config.outro_adds_extra_duration);
       }
     }).catch(console.warn);
-  }, []);
+  }, [authUser]);
 
   // Voice Recognition Flow
   const handleStartListening = useCallback(async () => {
@@ -211,6 +358,7 @@ export function App() {
       setShowWorkFloor(false);
       setShowPreview(false);
       setOrbState('idle');
+      navigateTo('confirmation');
       return;
     }
 
@@ -231,6 +379,7 @@ export function App() {
       });
 
       setShowConfirmation(true);
+      navigateTo('confirmation');
     } catch (err: any) {
       if (err instanceof ActiveJobError) {
         // Concurrency Lock: Advocate has an active in-progress job
@@ -241,6 +390,7 @@ export function App() {
         setActiveJob(err.activeJob);
         setOrbState('working');
         setShowWorkFloor(true);
+        navigateTo('workfloor');
         return;
       }
 
@@ -251,6 +401,7 @@ export function App() {
           message: err.message,
           command: commandText,
         });
+        navigateTo('quota');
         setOrbState('idle');
         return;
       }
@@ -283,6 +434,7 @@ export function App() {
       setOrbState('working');
       if (!isScheduledFuture) {
         setShowWorkFloor(true);
+        navigateTo('workfloor');
       }
 
       const updatedJob = await api.approveJob(activeJob.id, {
@@ -300,7 +452,8 @@ export function App() {
         setShowWorkFloor(false);
         setActiveJob(null);
         setOrbState('idle');
-        api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+        resetToHome();
+        refreshHistory(true);
         setErrorState({
           type: 'general',
           message: `Scheduled for ${updatedJob.scheduledTimeText || 'selected time'}. It will generate and publish automatically without further approval.`,
@@ -313,6 +466,7 @@ export function App() {
         setActiveJob(updatedJob);
         setShowPreview(true);
         setOrbState('done');
+        navigateTo('preview');
         return;
       }
 
@@ -327,6 +481,7 @@ export function App() {
           format: data.format,
           duration: data.duration,
         });
+        navigateTo('quota');
         setShowWorkFloor(false);
         setOrbState('idle');
       } else {
@@ -347,20 +502,22 @@ export function App() {
     }
     setShowWorkFloor(false);
     setShowPreview(true);
+    navigateTo('preview');
     setOrbState('speaking');
     voiceService.speak('The drafts and Bar Council compliance verifications are ready for your inspection, sir.', () => {
       setOrbState('done');
     });
-  }, []);
+  }, [navigateTo]);
 
   const handleWorkFloorFail = useCallback((errorMessage: string) => {
     setShowWorkFloor(false);
     setOrbState('idle');
+    resetToHome();
     setErrorState({
       type: 'general',
       message: errorMessage,
     });
-  }, []);
+  }, [resetToHome]);
 
   // Advocate publishes now
   const handlePublishNow = async (): Promise<boolean> => {
@@ -401,7 +558,7 @@ export function App() {
     setHistoryList((prev) => [newRecord, ...prev]);
 
     // Refresh from database
-    api.fetchHistory().then(setHistoryList).catch(console.warn);
+    refreshHistory(false);
     return true;
   };
 
@@ -409,12 +566,14 @@ export function App() {
     voiceService.stopSpeaking();
     setIsHistoryOpen(false);
     setIsSettingsOpen(false);
+    setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
     setShowPreview(false);
     setShowWorkFloor(false);
     setShowConfirmation(false);
     setActiveJob(null);
     setTranscript('');
     setOrbState('idle');
+    resetToHome();
   };
 
   const handleToggleMute = useCallback(() => {
@@ -458,6 +617,7 @@ export function App() {
     setShowWorkFloor(false);
     setShowPreview(true);
     setOrbState('done');
+    navigateTo('preview');
 
     // Hydrate full live job details from backend when available
     api.getJobStatus(record.id).then((liveJob) => {
@@ -472,7 +632,44 @@ export function App() {
     voiceService.setLanguageMode(mode);
   };
 
+  const handleLogout = () => {
+    void api.logout();
+    setAuthUser(null);
+    setActiveJob(null);
+    setShowConfirmation(false);
+    setShowWorkFloor(false);
+    setShowPreview(false);
+    setIsHistoryOpen(false);
+    setIsSettingsOpen(false);
+    setHistoryList([]);
+    setSessionNotice(null);
+    resetToHome();
+  };
+
   const hasActiveJob = showConfirmation || showWorkFloor || showPreview;
+
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#0A1020] text-[#F3EEE3] flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="w-8 h-8 border-2 border-[#C8A24A] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs text-[#9AA4B8]">Verifying Chambers session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <AuthScreen
+        sessionNotice={sessionNotice}
+        onAuthenticated={(user) => {
+          setSessionNotice(null);
+          setAuthUser(user);
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -486,19 +683,22 @@ export function App() {
     >
       {/* 1. Dignified Law-Firm Header */}
       <Header
+        canGoBack={canGoBack}
+        onBack={() => goBack(false)}
         onGoHome={handleDismissToCommandDesk}
         onOpenHistory={() => {
           setIsHistoryOpen(true);
-          api.fetchHistory(true).then((records) => {
-            if (records) {
-              setHistoryList(records);
-            }
-          }).catch(console.warn);
+          navigateTo('history');
+          refreshHistory(true);
         }}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          setIsSettingsOpen(true);
+          navigateTo('settings');
+        }}
         historyCount={historyList.length}
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
+        onLogout={handleLogout}
       />
 
       {/* Main Single Centered Column */}
@@ -586,6 +786,7 @@ export function App() {
                   }
                   setShowConfirmation(false);
                   setOrbState('idle');
+                  resetToHome();
                 }}
                 onClose={handleDismissToCommandDesk}
               />
@@ -619,12 +820,17 @@ export function App() {
                 outroAddsExtra={outroAddsExtra}
                 onPublishNow={handlePublishNow}
                 onJobUpdated={(updatedJob) => setActiveJob(updatedJob)}
+                onDirtyStateChange={(isDirty, isBusy) => {
+                  previewDirtyRef.current = isDirty;
+                  previewBusyRef.current = isBusy;
+                }}
                 onEditCaption={(newCap) => {
                   setActiveJob((prev) => (prev ? { ...prev, caption: newCap } : null));
                 }}
                 onMakeDifferent={() => {
                   setShowPreview(false);
                   setShowConfirmation(true);
+                  navigateTo('confirmation');
                   setOrbState('thinking');
                   setTimeout(() => setOrbState('idle'), 600);
                 }}
@@ -644,7 +850,8 @@ export function App() {
                     setShowPreview(false);
                     setActiveJob(null);
                     setOrbState('idle');
-                    api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+                    resetToHome();
+                    refreshHistory(true);
                     setErrorState({
                       type: 'general',
                       message: `Scheduled for ${scheduledJob.scheduledTimeText || `${customDate} ${customTime}`}. It will publish automatically at that time.`,
@@ -682,8 +889,20 @@ export function App() {
       {/* 8. History Slide-over Drawer */}
       <HistoryDrawer
         isOpen={isHistoryOpen}
-        onClose={() => setIsHistoryOpen(false)}
+        onClose={() => {
+          if (currentScreen === 'history') {
+            goBack(false);
+          } else {
+            setIsHistoryOpen(false);
+          }
+        }}
         records={historyList}
+        totals={historyTotals}
+        syncErrors={historySyncErrors}
+        syncedAt={historySyncedAt}
+        isRefreshing={isHistoryRefreshing}
+        onRefresh={() => refreshHistory(true, false)}
+        onSilentRefresh={() => refreshHistory(true, true)}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
         onDeleteRecord={async (recordId) => {
@@ -697,12 +916,23 @@ export function App() {
             });
           }
         }}
+        onDeleteHistoryRecord={async (recordId, deleteFromFacebook) => {
+          const result = await api.deleteHistoryRecord(recordId, deleteFromFacebook);
+          setHistoryList((prev) => prev.filter((r) => r.id !== recordId));
+          return result;
+        }}
       />
 
       {/* 9. Chambers Video Outro Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={() => {
+          if (currentScreen === 'settings') {
+            goBack(false);
+          } else {
+            setIsSettingsOpen(false);
+          }
+        }}
       />
 
       {/* 10. Daily Quota Reached -> Save & Schedule Pending Modal */}
@@ -713,16 +943,58 @@ export function App() {
         initialPlatform={quotaModalState.platform}
         initialFormat={quotaModalState.format}
         initialDuration={quotaModalState.duration}
-        onClose={() => setQuotaModalState((prev) => ({ ...prev, isOpen: false }))}
+        onClose={() => {
+          if (currentScreen === 'quota') {
+            goBack(false);
+          } else {
+            setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+          }
+        }}
         onScheduled={(scheduledLabel) => {
           setQuotaModalState((prev) => ({ ...prev, isOpen: false }));
+          resetToHome();
           setErrorState({
             type: 'general',
             message: `Prompt saved & scheduled for ${scheduledLabel} (Status: Pending in History).`,
           });
-          api.fetchHistory(true).then(setHistoryList).catch(console.warn);
+          refreshHistory(true);
         }}
       />
+
+      {/* 11. Unsaved Changes / In-Flight Safety Confirmation */}
+      {leaveConfirmScreen && (
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-xl bg-[#111A2E] border border-[#C8A24A]/30 shadow-2xl p-4 space-y-3">
+            <h4 className="font-serif text-base font-semibold text-[#F3EEE3]">
+              Leave this screen?
+            </h4>
+            <p className="text-xs text-[#9AA4B8]">
+              {previewBusyRef.current || isHistoryFetchingRef.current || activeJob?.status === 'processing'
+                ? 'A request is currently running. Unsaved changes or progress may be lost.'
+                : 'Unsaved changes will be lost.'}
+            </p>
+            <div className="flex items-center justify-end space-x-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmScreen(null)}
+                className="px-3 py-1.5 rounded-lg text-xs text-[#9AA4B8] hover:text-[#F3EEE3] bg-white/5 hover:bg-white/10 transition-colors"
+              >
+                Stay
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeaveConfirmScreen(null);
+                  goBack(true);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#C8A24A] text-[#0A1020] hover:bg-[#DFBE6E] transition-colors"
+              >
+                Leave anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

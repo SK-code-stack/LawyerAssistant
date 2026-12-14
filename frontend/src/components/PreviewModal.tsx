@@ -35,6 +35,7 @@ interface PreviewModalProps {
   onSchedule: (customDate: string, customTime: string) => Promise<void> | void;
   onDismiss: () => void;
   onJobUpdated?: (updatedJob: SocialJob) => void;
+  onDirtyStateChange?: (isDirty: boolean, isBusy: boolean) => void;
 }
 
 export const PreviewModal: React.FC<PreviewModalProps> = ({
@@ -46,6 +47,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   onSchedule,
   onDismiss,
   onJobUpdated,
+  onDirtyStateChange,
 }) => {
   const [activePlatformTab, setActivePlatformTab] = useState<'instagram' | 'facebook'>(
     job.platform === 'facebook' ? 'facebook' : 'instagram'
@@ -63,6 +65,12 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
   );
   const [scheduleTime, setScheduleTime] = useState('18:00');
   const [activeOutroUrl, setActiveOutroUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!onDirtyStateChange) return;
+    const isDirty = isEditingCaption && editableCaption !== job.caption;
+    onDirtyStateChange(isDirty, isPublishing || isScheduling);
+  }, [isEditingCaption, editableCaption, job.caption, isPublishing, isScheduling, onDirtyStateChange]);
   const [showOutroOverlay, setShowOutroOverlay] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const outroTimerRef = useRef<number | null>(null);

@@ -99,9 +99,54 @@ export interface HistoryRecord {
   postUrl?: string;
   facebookUrl?: string | null;
   instagramUrl?: string | null;
+  platformMetrics?: {
+    facebook?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
+    instagram?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
+  } | null;
   mediaUrl?: string | null;
   mediaType?: 'image' | 'video' | 'none';
   mediaExpired?: boolean;
   mediaExpiresAt?: string | null;
+  insights_status?: 'ok' | 'permission_missing' | 'error';
+  needs?: string;
+}
+
+export interface HistorySyncError {
+  job_id?: string;
+  platform: string;
+  code?: number | null;
+  kind?: string;
+  needs?: string;
+  count?: number;
+  job_codes?: string[];
+  message: string;
+}
+
+export interface HistoryTotalsBucket {
+  likes: number;
+  shares: number;
+  comments: number;
+  reach: number;
+}
+
+export interface HistoryTotals {
+  all: HistoryTotalsBucket;
+  instagram: HistoryTotalsBucket;
+  facebook: HistoryTotalsBucket;
+}
+
+export interface HistoryResponse {
+  records: HistoryRecord[];
+  totals?: HistoryTotals;
+  sync_errors?: HistorySyncError[];
+  synced_at?: string;
+}
+
+export interface HistoryDeleteResult {
+  removed_from_history: boolean;
+  id?: string;
+  facebook: 'deleted' | 'skipped' | 'failed';
+  instagram: 'not_supported' | 'skipped';
+  error?: string;
 }
 

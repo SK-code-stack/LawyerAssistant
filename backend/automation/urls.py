@@ -1,4 +1,16 @@
 from django.urls import path
+from automation.auth_views import (
+    RegisterView,
+    VerifySignupOTPView,
+    ResendSignupOTPView,
+    LoginView,
+    JWTRefreshView,
+    LogoutView,
+    MeView,
+    ChangePasswordView,
+    RequestPasswordOTPView,
+    VerifyOTPResetPasswordView,
+)
 from automation.views import (
     ParseCommandView,
     ApproveJobView,
@@ -7,6 +19,9 @@ from automation.views import (
     PublishJobView,
     PublishStatusView,
     HistoryListView,
+    HistoryDebugView,
+    HistoryDownloadView,
+    HistoryDeleteView,
     QuotaStatusView,
     OutroCardSettingsView,
     WatermarkSettingsView,
@@ -18,6 +33,18 @@ from automation.views import (
 )
 
 urlpatterns = [
+    # Authentication (JWT + Blacklist + EmailJS OTP)
+    path('auth/register/', RegisterView.as_view(), name='auth_register'),
+    path('auth/register/verify-otp/', VerifySignupOTPView.as_view(), name='auth_register_verify_otp'),
+    path('auth/register/resend-otp/', ResendSignupOTPView.as_view(), name='auth_register_resend_otp'),
+    path('auth/login/', LoginView.as_view(), name='auth_login'),
+    path('auth/refresh/', JWTRefreshView.as_view(), name='auth_refresh'),
+    path('auth/logout/', LogoutView.as_view(), name='auth_logout'),
+    path('auth/me/', MeView.as_view(), name='auth_me'),
+    path('auth/change-password/', ChangePasswordView.as_view(), name='auth_change_password'),
+    path('auth/password-reset/request-otp/', RequestPasswordOTPView.as_view(), name='auth_request_otp'),
+    path('auth/password-reset/verify-otp/', VerifyOTPResetPasswordView.as_view(), name='auth_verify_otp'),
+
     path('commands/parse/', ParseCommandView.as_view(), name='parse_command'),
     path('jobs/schedule-pending/', SchedulePendingJobView.as_view(), name='schedule_pending_job'),
     path('jobs/process-scheduled/', ProcessScheduledJobsView.as_view(), name='process_scheduled_jobs'),
@@ -28,6 +55,9 @@ urlpatterns = [
     path('jobs/<str:job_identifier>/publish-status/', PublishStatusView.as_view(), name='publish_status'),
     path('jobs/<str:job_identifier>/', DeleteJobView.as_view(), name='delete_job'),
     path('history/', HistoryListView.as_view(), name='history_list'),
+    path('history/debug/<str:job_identifier>/', HistoryDebugView.as_view(), name='history_debug'),
+    path('history/<str:job_identifier>/download/', HistoryDownloadView.as_view(), name='history_download'),
+    path('history/<str:job_identifier>/', HistoryDeleteView.as_view(), name='history_delete'),
     path('quota/', QuotaStatusView.as_view(), name='quota_status'),
     path('settings/outro-card/', OutroCardSettingsView.as_view(), name='outro_card_settings'),
     path('settings/watermark/', WatermarkSettingsView.as_view(), name='watermark_settings'),
