@@ -700,7 +700,7 @@ class HistoryListView(APIView):
             likes_val = int(job.likes or 0)
             shares_val = int(job.shares or 0)
             comments_val = int(job.comments or 0)
-            views_val = _parse_metric_number(job.views)
+            views_val = _parse_metric_number(job.views) or _parse_metric_number(job.reach)
 
             buckets = ['all']
             if job.platform in ('instagram', 'both'):

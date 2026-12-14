@@ -162,21 +162,19 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Calculate totals from filteredRecords (or server-side totals when no scheduled filter is active)
-  const serverBucket = !showScheduledOnly && totals ? totals[filterPlatform] : undefined;
-  const totalLikes = serverBucket
-    ? serverBucket.likes
-    : filteredRecords.reduce((sum, r) => sum + (r.likes || 0), 0);
-  const totalShares = serverBucket
-    ? serverBucket.shares
-    : filteredRecords.reduce((sum, r) => sum + (r.shares || 0), 0);
-  const totalComments = serverBucket
-    ? serverBucket.comments
-    : filteredRecords.reduce((sum, r) => sum + (r.comments || 0), 0);
-  const totalViewsNum = serverBucket
-    ? serverBucket.reach
-    : filteredRecords.reduce((sum, r) => sum + parseMetricNumber(r.views), 0);
+  // Single source of truth for per-post metrics (used by both per-post cards and top totals)
+  const getPostLikes = (r: HistoryRecord): number => Number(r.likes) || 0;
+  const getPostShares = (r: HistoryRecord): number => Number(r.shares) || 0;
+  const getPostComments = (r: HistoryRecord): number => Number(r.comments) || 0;
+  const getPostViews = (r: HistoryRecord): number =>
+    parseMetricNumber(r.views) || parseMetricNumber(r.reach);
+
+  // Top cards always equal the sum of the visible per-post values for the current filter
   const publishedFiltered = filteredRecords.filter((r) => r.status === 'Published');
+  const totalLikes = publishedFiltered.reduce((sum, r) => sum + getPostLikes(r), 0);
+  const totalShares = publishedFiltered.reduce((sum, r) => sum + getPostShares(r), 0);
+  const totalComments = publishedFiltered.reduce((sum, r) => sum + getPostComments(r), 0);
+  const totalViewsNum = publishedFiltered.reduce((sum, r) => sum + getPostViews(r), 0);
   const allPermissionMissing =
     publishedFiltered.length > 0 &&
     publishedFiltered.every((r) => r.insights_status === 'permission_missing');
@@ -538,8 +536,10 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         item.needs ||
                         (item.platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights');
                       const itemTooltip = `Needs ${itemNeeds} permission`;
-                      const itemViewsNum = parseMetricNumber(item.views);
-                      const itemSharesNum = item.shares || 0;
+                      const itemLikesNum = getPostLikes(item);
+                      const itemSharesNum = getPostShares(item);
+                      const itemCommentsNum = getPostComments(item);
+                      const itemViewsNum = getPostViews(item);
                       const showViewsNA = itemPermMissing && itemViewsNum === 0;
                       const showSharesNA = itemPermMissing && itemSharesNum === 0;
                       return (
@@ -547,7 +547,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-rose-400 flex items-center justify-center space-x-1">
                             <Heart className="w-3 h-3 fill-rose-400/40" />
-                            <span>{formatCompactNumber(item.likes || 0)}</span>
+                            <span>{formatCompactNumber(itemLikesNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Likes</div>
                         </div>
@@ -566,7 +566,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-cyan-400 flex items-center justify-center space-x-1">
                             <MessageCircle className="w-3 h-3" />
-                            <span>{formatCompactNumber(item.comments || 0)}</span>
+                            <span>{formatCompactNumber(itemCommentsNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Comments</div>
                         </div>

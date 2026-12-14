@@ -731,6 +731,17 @@ class MetaService:
 
         errors: list[dict] = []
         raw_debug: list[dict] = []
+        metric_sources: dict[str, list[str]] = {
+            'likes': [],
+            'comments': [],
+            'shares': [],
+            'views': [],
+            'reach': [],
+        }
+
+        def add_source(metric: str, source_str: str):
+            if debug and source_str not in metric_sources[metric]:
+                metric_sources[metric].append(source_str)
 
         def record_call(platform: str, label: str, path: str, params: dict, ok: bool, payload: dict, err: dict | None):
             if debug:
@@ -770,6 +781,7 @@ class MetaService:
                     if reactions_count is not None:
                         total_likes += int(reactions_count)
                         has_likes = True
+                        add_source('likes', f"graph:/{page_post_id}?fields=reactions.summary(total_count)")
                     else:
                         l_params = {'fields': 'likes.summary(total_count)'}
                         l_ok, l_data, l_err = cls._graph_get(page_post_id, l_params, token, job_id=job.job_code)
@@ -781,6 +793,7 @@ class MetaService:
                         if likes_count is not None:
                             total_likes += int(likes_count)
                             has_likes = True
+                            add_source('likes', f"graph:/{page_post_id}?fields=likes.summary(total_count)")
 
                     # Comments
                     c_params = {'fields': 'comments.summary(total_count)'}
@@ -794,6 +807,7 @@ class MetaService:
                         if comments_count is not None:
                             total_comments += int(comments_count)
                             has_comments = True
+                            add_source('comments', f"graph:/{page_post_id}?fields=comments.summary(total_count)")
 
                     # Shares (absent 'shares' means 0, not an error)
                     s_params = {'fields': 'shares'}
@@ -805,6 +819,7 @@ class MetaService:
                     if s_ok:
                         total_shares += int((s_data.get('shares') or {}).get('count') or 0)
                         has_shares = True
+                        add_source('shares', f"graph:/{page_post_id}?fields=shares")
 
                     # Views on Page Post node: post_media_view -> post_impressions
                     for metric_name in ('post_media_view', 'post_impressions'):
@@ -821,6 +836,7 @@ class MetaService:
                             if val is not None:
                                 total_views += val
                                 has_views = True
+                                add_source('views', f"graph:/{i_path}?metric={metric_name}")
                                 break
 
                     if fb_perm_stopped:
@@ -841,6 +857,7 @@ class MetaService:
                             if val is not None:
                                 total_reach += val
                                 has_reach = True
+                                add_source('reach', f"graph:/{i_path}?metric={metric_name}")
                                 break
 
                 else:
@@ -860,10 +877,12 @@ class MetaService:
                         if v_likes is not None:
                             total_likes += int(v_likes)
                             has_likes = True
+                            add_source('likes', f"graph:/{video_id}?fields=likes.summary(true)")
                         v_comments = (v_data.get('comments') or {}).get('summary', {}).get('total_count')
                         if v_comments is not None:
                             total_comments += int(v_comments)
                             has_comments = True
+                            add_source('comments', f"graph:/{video_id}?fields=comments.summary(true)")
                         if isinstance(v_data.get('views'), (int, float)):
                             video_plain_views = int(v_data['views'])
                         derived_page_post_id = cls._derive_page_post_id_from_permalink(
@@ -883,6 +902,7 @@ class MetaService:
                         if s_ok:
                             total_shares += int((s_data.get('shares') or {}).get('count') or 0)
                             has_shares = True
+                            add_source('shares', f"graph:/{derived_page_post_id}?fields=shares")
 
                     # Views on Video node: video_insights (total_video_impressions -> total_video_views) -> plain views
                     fb_video_views_found = False
@@ -903,11 +923,13 @@ class MetaService:
                                 total_views += val
                                 has_views = True
                                 fb_video_views_found = True
+                                add_source('views', f"graph:/{vi_path}?metric={metric_name}")
                                 break
 
                     if not fb_video_views_found and video_plain_views is not None:
                         total_views += video_plain_views
                         has_views = True
+                        add_source('views', f"graph:/{video_id}?fields=views")
 
                     if fb_perm_stopped:
                         continue
@@ -927,6 +949,7 @@ class MetaService:
                         if val is not None:
                             total_reach += val
                             has_reach = True
+                            add_source('reach', f"graph:/{vi_path}?metric=total_video_impressions_unique")
 
             elif log.platform == 'instagram':
                 # a) Basic media fields
@@ -940,9 +963,11 @@ class MetaService:
                     if ig_data.get('like_count') is not None:
                         total_likes += int(ig_data['like_count'])
                         has_likes = True
+                        add_source('likes', f"graph:/{post_id}?fields=like_count")
                     if ig_data.get('comments_count') is not None:
                         total_comments += int(ig_data['comments_count'])
                         has_comments = True
+                        add_source('comments', f"graph:/{post_id}?fields=comments_count")
 
                 # b) Insights: each metric in its own request; stop immediately on permission/token error
                 for metric_name in ('reach', 'views', 'shares', 'saved', 'total_interactions'):
@@ -963,12 +988,15 @@ class MetaService:
                             if metric_name == 'reach':
                                 total_reach += val
                                 has_reach = True
+                                add_source('reach', f"graph:/{ins_path}?metric=reach")
                             elif metric_name == 'views':
                                 total_views += val
                                 has_views = True
+                                add_source('views', f"graph:/{ins_path}?metric=views")
                             elif metric_name == 'shares':
                                 total_shares += val
                                 has_shares = True
+                                add_source('shares', f"graph:/{ins_path}?metric=shares")
 
         update_fields: list[str] = []
         if has_likes:
@@ -1019,12 +1047,16 @@ class MetaService:
         }
         if debug:
             result['raw'] = raw_debug
+            result['sources'] = {
+                k: (v[0] if len(v) == 1 else (v if v else None))
+                for k, v in metric_sources.items()
+            }
             result['resolved_metrics'] = {
-                'likes': total_likes if has_likes else None,
-                'comments': total_comments if has_comments else None,
-                'shares': total_shares if has_shares else None,
-                'reach': total_reach if has_reach else None,
-                'views': total_views if has_views else None,
+                'likes': {'value': total_likes if has_likes else None, 'source': result['sources']['likes']},
+                'comments': {'value': total_comments if has_comments else None, 'source': result['sources']['comments']},
+                'shares': {'value': total_shares if has_shares else None, 'source': result['sources']['shares']},
+                'reach': {'value': total_reach if has_reach else None, 'source': result['sources']['reach']},
+                'views': {'value': total_views if has_views else None, 'source': result['sources']['views']},
             }
         return result
 
