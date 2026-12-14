@@ -10,7 +10,17 @@ import {
   HistoryRecord,
 } from './types';
 import { parseSpokenCommand, generateMockJob } from './services/mockData';
-import { api, ActiveJobError, QuotaExceededError } from './services/api';
+import {
+  api,
+  ActiveJobError,
+  QuotaExceededError,
+  AuthUser,
+  getAccessToken,
+  getRefreshToken,
+  getStoredUser,
+  clearAuthSession,
+} from './services/api';
+import { AuthScreen } from './components/AuthScreen';
 import {
   startListening,
   stopListening,
@@ -29,6 +39,13 @@ import { QuotaScheduleModal } from './components/QuotaScheduleModal';
 import { ErrorBanner } from './components/ErrorBanner';
 
 export function App() {
+  // Authentication state
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getStoredUser());
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() =>
+    Boolean(getAccessToken() || getRefreshToken())
+  );
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
   // Main state machine
   const [orbState, setOrbState] = useState<OrbState>('idle');
   const [micVolume, setMicVolume] = useState<number>(0);
@@ -100,8 +117,40 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [orbState, isHistoryOpen]);
 
+  // Verify JWT session on mount & listen for expired/blacklisted token events
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      clearAuthSession();
+      setAuthUser(null);
+      setSessionNotice('Your session has expired or was signed out. Please sign in again.');
+    };
+    window.addEventListener('auth:expired', handleAuthExpired);
+
+    if (getAccessToken() || getRefreshToken()) {
+      api.fetchMe()
+        .then((user) => {
+          if (user) {
+            setAuthUser(user);
+          } else {
+            clearAuthSession();
+            setAuthUser(null);
+          }
+        })
+        .catch(() => {
+          clearAuthSession();
+          setAuthUser(null);
+        })
+        .finally(() => setIsAuthChecking(false));
+    } else {
+      setIsAuthChecking(false);
+    }
+
+    return () => window.removeEventListener('auth:expired', handleAuthExpired);
+  }, []);
+
   // Periodically trigger due scheduled jobs (when app is open) so scheduled reels auto-generate & publish
   useEffect(() => {
+    if (!authUser) return;
     const runScheduledCheck = () => {
       api.processScheduledJobs().then((res) => {
         if (res.count > 0) {
@@ -112,7 +161,7 @@ export function App() {
     runScheduledCheck();
     const timer = window.setInterval(runScheduledCheck, 30000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [authUser]);
 
   // Automated testing / screenshot hooks
   useEffect(() => {
@@ -136,7 +185,8 @@ export function App() {
       setIsHistoryOpen(true);
     };
 
-    // Load persistent history and admin config from Django Neon backend on mount
+    // Load persistent history and admin config from Django Neon backend once authenticated
+    if (!authUser) return;
     api.fetchHistory().then((records) => {
       if (records && records.length > 0) {
         setHistoryList(records);
@@ -147,7 +197,7 @@ export function App() {
         setOutroAddsExtra(q.config.outro_adds_extra_duration);
       }
     }).catch(console.warn);
-  }, []);
+  }, [authUser]);
 
   // Voice Recognition Flow
   const handleStartListening = useCallback(async () => {
@@ -472,7 +522,43 @@ export function App() {
     voiceService.setLanguageMode(mode);
   };
 
+  const handleLogout = () => {
+    void api.logout();
+    setAuthUser(null);
+    setActiveJob(null);
+    setShowConfirmation(false);
+    setShowWorkFloor(false);
+    setShowPreview(false);
+    setIsHistoryOpen(false);
+    setIsSettingsOpen(false);
+    setHistoryList([]);
+    setSessionNotice(null);
+  };
+
   const hasActiveJob = showConfirmation || showWorkFloor || showPreview;
+
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#0A1020] text-[#F3EEE3] flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="w-8 h-8 border-2 border-[#C8A24A] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs text-[#9AA4B8]">Verifying Chambers session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <AuthScreen
+        sessionNotice={sessionNotice}
+        onAuthenticated={(user) => {
+          setSessionNotice(null);
+          setAuthUser(user);
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -499,6 +585,7 @@ export function App() {
         historyCount={historyList.length}
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
+        onLogout={handleLogout}
       />
 
       {/* Main Single Centered Column */}

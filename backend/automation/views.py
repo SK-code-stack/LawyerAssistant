@@ -1,6 +1,7 @@
 import os
 import uuid
 from rest_framework import status
+from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -862,6 +863,8 @@ class ProcessScheduledJobsView(APIView):
     Automatically generates and publishes any 'pending' scheduled jobs whose
     scheduled_for <= now without requiring further approval.
     """
+    permission_classes = [AllowAny]
+
     def _run(self):
         now = timezone.now()
         config = GlobalRateLimitConfig.get_config()

@@ -4,6 +4,7 @@ AI Wakeel / Lawyer Automation Backend
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 from dotenv import load_dotenv
 import dj_database_url
@@ -29,6 +30,8 @@ INSTALLED_APPS = [
 
     # Third-party apps
     'rest_framework',
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
 
     # Local apps
@@ -121,6 +124,12 @@ CORS_ALLOW_CREDENTIALS = True
 
 # REST Framework
 REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
         'rest_framework.renderers.BrowsableAPIRenderer',
@@ -130,6 +139,16 @@ REST_FRAMEWORK = {
         'rest_framework.parsers.MultiPartParser',
         'rest_framework.parsers.FormParser',
     ],
+}
+
+# JWT Authentication (3-day access token, 7-day refresh token + blacklist rotation)
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=3),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'UPDATE_LAST_LOGIN': True,
+    'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
 # External Services Credentials
@@ -153,5 +172,12 @@ ADVOCATE_CHAMBERS = os.getenv('ADVOCATE_CHAMBERS', '4-Turner Road, Near High Cou
 WATERMARK_ADVOCATE_NAME = os.getenv('WATERMARK_ADVOCATE_NAME', 'Rana Shujaa Farooq')
 WATERMARK_OPACITY = float(os.getenv('WATERMARK_OPACITY', '0.12'))
 WATERMARK_POSITION = os.getenv('WATERMARK_POSITION', 'center')
+
+# EmailJS OTP Configuration
+EMAILJS_HOST_EMAIL = os.getenv('EMAILJS_HOST_EMAIL', '')
+EMAILJS_SERVICE_ID = os.getenv('EMAILJS_SERVICE_ID', '')
+EMAILJS_TEMPLATE_ID = os.getenv('EMAILJS_TEMPLATE_ID', '')
+EMAILJS_PUBLIC_KEY = os.getenv('EMAILJS_PUBLIC_KEY', '')
+EMAILJS_PRIVATE_KEY = os.getenv('EMAILJS_PRIVATE_KEY', '')
 WATERMARK_FONT_PATH = os.getenv('WATERMARK_FONT_PATH', '')
 FFMPEG_DOWNLOAD_URL = os.getenv('FFMPEG_DOWNLOAD_URL', '')

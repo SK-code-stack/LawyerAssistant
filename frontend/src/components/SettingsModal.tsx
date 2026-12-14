@@ -10,6 +10,7 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Lock,
 } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -18,7 +19,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = 'outro' | 'meta';
+type SettingsTab = 'outro' | 'meta' | 'security';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -37,6 +38,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
   const [hasToken, setHasToken] = useState<boolean>(false);
   const [showToken, setShowToken] = useState<boolean>(false);
 
+  // Security / Change Password State
+  const [oldPassword, setOldPassword] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState<string>('');
+  const [showPassFields, setShowPassFields] = useState<boolean>(false);
+
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -48,6 +55,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setPreviewUrl('');
     setMetaToken('');
     setShowToken(false);
+    setOldPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setShowPassFields(false);
     setIsLoading(true);
 
     Promise.all([api.getOutroCard(), api.getMetaSettings()])
@@ -164,6 +175,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (!oldPassword || !newPassword) {
+      setStatusMsg({ type: 'error', text: 'Current password and new password are required.' });
+      return;
+    }
+    if (newPassword.length < 6) {
+      setStatusMsg({ type: 'error', text: 'New password must be at least 6 characters.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setStatusMsg({ type: 'error', text: 'New passwords do not match.' });
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const res = await api.changePassword(oldPassword, newPassword);
+      setOldPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setStatusMsg({
+        type: 'success',
+        text: res.message || 'Password updated successfully.',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to update password.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const resolvedActiveUrl =
     activeCardUrl && activeCardUrl.startsWith('/') && import.meta.env.VITE_BACKEND_URL
       ? `${import.meta.env.VITE_BACKEND_URL}${activeCardUrl}`
@@ -249,6 +295,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Meta API (FB & IG)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('security');
+                    setStatusMsg(null);
+                  }}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                    activeTab === 'security'
+                      ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
+                      : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Security</span>
                 </button>
               </div>
 
@@ -350,7 +411,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     </div>
                   </div>
                 </>
-              ) : (
+              ) : activeTab === 'meta' ? (
                 <form onSubmit={handleSaveMeta}>
                   <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                     <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8]">
@@ -448,6 +509,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                       className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
                     >
                       {isSaving ? 'Saving...' : 'Save Meta Credentials'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleChangePassword} className="flex flex-col flex-1 min-h-0">
+                  <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                    <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
+                      <div className="font-semibold text-[#DFBE6E]">Change Password</div>
+                      <p>Update your account password by confirming your current password below.</p>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#F3EEE3] mb-1.5">
+                          Current Password
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showPassFields ? 'text' : 'password'}
+                            value={oldPassword}
+                            onChange={(e) => setOldPassword(e.target.value)}
+                            placeholder="Enter current password"
+                            autoComplete="current-password"
+                            className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-[#0A1020] border border-white/10 text-xs text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:border-[#C8A24A]/60"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassFields(!showPassFields)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9AA4B8] hover:text-[#F3EEE3]"
+                            tabIndex={-1}
+                          >
+                            {showPassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#F3EEE3] mb-1.5">
+                          New Password
+                        </label>
+                        <input
+                          type={showPassFields ? 'text' : 'password'}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          autoComplete="new-password"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#0A1020] border border-white/10 text-xs text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:border-[#C8A24A]/60"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#F3EEE3] mb-1.5">
+                          Confirm New Password
+                        </label>
+                        <input
+                          type={showPassFields ? 'text' : 'password'}
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                          placeholder="Re-enter new password"
+                          autoComplete="new-password"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#0A1020] border border-white/10 text-xs text-[#F3EEE3] placeholder-[#9AA4B8]/50 focus:outline-none focus:border-[#C8A24A]/60"
+                        />
+                      </div>
+                    </div>
+
+                    {statusMsg && (
+                      <div
+                        className={`p-3 rounded-xl text-xs flex items-start space-x-2 border ${
+                          statusMsg.type === 'success'
+                            ? 'bg-[#3FB68B]/10 border-[#3FB68B]/30 text-[#3FB68B]'
+                            : 'bg-red-500/10 border-red-500/30 text-red-400'
+                        }`}
+                      >
+                        {statusMsg.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+                        <span>{statusMsg.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#0D1526] flex items-center justify-end space-x-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-4 py-2 rounded-xl border border-white/10 text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3]"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
+                    >
+                      {isSaving ? 'Updating...' : 'Update Password'}
                     </button>
                   </div>
                 </form>

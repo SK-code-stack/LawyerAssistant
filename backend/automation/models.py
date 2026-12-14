@@ -257,3 +257,28 @@ class PublishingLog(models.Model):
 
     def __str__(self):
         return f"{self.job.job_code} -> {self.platform} ({self.status})"
+
+
+class PasswordResetOTP(models.Model):
+    """Stores 6-digit OTP codes for password reset via EmailJS."""
+    user = models.ForeignKey(
+        'auth.User',
+        on_delete=models.CASCADE,
+        related_name='password_reset_otps',
+    )
+    email = models.EmailField(db_index=True)
+    otp_code = models.CharField(max_length=6)
+    purpose = models.CharField(
+        max_length=20,
+        choices=[('signup', 'Signup'), ('password_reset', 'Password Reset')],
+        default='password_reset',
+    )
+    is_used = models.BooleanField(default=False)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"OTP for {self.email} ({'used' if self.is_used else 'active'})"

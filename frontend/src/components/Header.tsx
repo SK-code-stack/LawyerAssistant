@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { History, Volume2, VolumeX, Scale, Settings } from 'lucide-react';
+import { History, Volume2, VolumeX, Scale, Settings, LogOut } from 'lucide-react';
 import { voiceService } from '../services/voiceStub';
 
 interface HeaderProps {
@@ -9,6 +9,7 @@ interface HeaderProps {
   historyCount: number;
   isMuted: boolean;
   onToggleMute: () => void;
+  onLogout?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -18,6 +19,7 @@ export const Header: React.FC<HeaderProps> = ({
   historyCount,
   isMuted,
   onToggleMute,
+  onLogout,
 }) => {
   const [lahoreTime, setLahoreTime] = useState('');
   const [lahoreDate, setLahoreDate] = useState('');
@@ -131,6 +133,18 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </button>
+
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sign Out"
+              title="Sign Out"
+              className="p-2 sm:p-2.5 rounded-lg border border-white/[0.08] bg-[#111A2E] hover:bg-rose-500/15 hover:border-rose-500/40 transition-all text-[#9AA4B8] hover:text-rose-300 flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </header>

@@ -190,9 +190,9 @@ body {
   animation: tap-ripple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Accessibility: reduce motion */
+/* Accessibility: reduce motion (keep essential loading spinners active) */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  *:not(.animate-spin),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

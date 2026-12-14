@@ -1,8 +1,9 @@
 from unittest.mock import patch
+from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework import status
-from automation.models import GlobalRateLimitConfig, SocialJob
+from automation.models import GlobalRateLimitConfig, SocialJob, PasswordResetOTP
 from automation.services.video_service import VideoService
 from automation.services.quota_service import QuotaService
 
@@ -10,6 +11,12 @@ from automation.services.quota_service import QuotaService
 class AutomationIntegrationTests(TestCase):
     def setUp(self):
         self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="test_advocate",
+            email="test@chambers.pk",
+            password="testpassword123",
+        )
+        self.client.force_authenticate(user=self.user)
         self.config = GlobalRateLimitConfig.get_config()
         self.config.daily_video_limit = 1
         self.config.daily_post_limit = 1
@@ -753,3 +760,193 @@ class AutomationIntegrationTests(TestCase):
         f.close()
         self.addCleanup(lambda: __import__("os").unlink(f.name) if __import__("os").path.exists(f.name) else None)
         return f.name
+
+
+class JWTAuthenticationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="rana_test",
+            email="rana@chambers.pk",
+            password="oldpassword123",
+            first_name="Rana Shujaa",
+        )
+
+    def test_protected_endpoint_requires_jwt(self):
+        resp = self.client.get("/api/history/")
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    @override_settings(
+        EMAILJS_HOST_EMAIL="host@chambers.pk",
+        EMAILJS_SERVICE_ID="service_test",
+        EMAILJS_TEMPLATE_ID="template_test",
+        EMAILJS_PUBLIC_KEY="pub_test",
+        EMAILJS_PRIVATE_KEY="priv_test",
+    )
+    def test_register_and_login_flow(self):
+        with patch("automation.auth_views.requests.post") as mock_post:
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.text = "OK"
+            reg_resp = self.client.post(
+                "/api/auth/register/",
+                {
+                    "username": "new_advocate",
+                    "email": "new@chambers.pk",
+                    "password": "securepass123",
+                    "full_name": "Advocate Ali",
+                },
+                format="json",
+            )
+        self.assertEqual(reg_resp.status_code, status.HTTP_201_CREATED)
+        reg_data = reg_resp.json()
+        self.assertTrue(reg_data["requires_otp"])
+        self.assertEqual(reg_data["email"], "new@chambers.pk")
+
+        # Login before OTP verification is blocked with 403 requires_otp
+        pre_login = self.client.post(
+            "/api/auth/login/",
+            {"username": "new@chambers.pk", "password": "securepass123"},
+            format="json",
+        )
+        self.assertEqual(pre_login.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(pre_login.json()["requires_otp"])
+
+        # Verify signup OTP activates user and issues JWT
+        otp_record = PasswordResetOTP.objects.filter(email="new@chambers.pk", purpose="signup", is_used=False).latest("created_at")
+        verify_resp = self.client.post(
+            "/api/auth/register/verify-otp/",
+            {"email": "new@chambers.pk", "otp_code": otp_record.otp_code},
+            format="json",
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        verify_data = verify_resp.json()
+        self.assertIn("access", verify_data)
+        self.assertIn("refresh", verify_data)
+        self.assertEqual(verify_data["user"]["username"], "new_advocate")
+
+        # Login with email now works
+        login_resp = self.client.post(
+            "/api/auth/login/",
+            {"username": "new@chambers.pk", "password": "securepass123"},
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("access", login_resp.json())
+
+    def test_refresh_rotation_and_logout_blacklisting(self):
+        login_resp = self.client.post(
+            "/api/auth/login/",
+            {"username": "rana_test", "password": "oldpassword123"},
+            format="json",
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        tokens = login_resp.json()
+
+        # Authenticated request succeeds
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        me_resp = self.client.get("/api/auth/me/")
+        self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(me_resp.json()["username"], "rana_test")
+
+        # Refresh rotates token and blacklists old refresh token
+        refresh_resp = self.client.post(
+            "/api/auth/refresh/",
+            {"refresh": tokens["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refresh_resp.status_code, status.HTTP_200_OK)
+        new_refresh = refresh_resp.json()["refresh"]
+
+        # Reusing old refresh token must fail (blacklisted)
+        reuse_resp = self.client.post(
+            "/api/auth/refresh/",
+            {"refresh": tokens["refresh"]},
+            format="json",
+        )
+        self.assertEqual(reuse_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Logout blacklists new refresh token
+        logout_resp = self.client.post(
+            "/api/auth/logout/",
+            {"refresh": new_refresh},
+            format="json",
+        )
+        self.assertEqual(logout_resp.status_code, status.HTTP_200_OK)
+
+        after_logout_refresh = self.client.post(
+            "/api/auth/refresh/",
+            {"refresh": new_refresh},
+            format="json",
+        )
+        self.assertEqual(after_logout_refresh.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_change_password_with_old_password(self):
+        login_resp = self.client.post(
+            "/api/auth/login/",
+            {"username": "rana_test", "password": "oldpassword123"},
+            format="json",
+        )
+        access = login_resp.json()["access"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+        bad_resp = self.client.post(
+            "/api/auth/change-password/",
+            {"old_password": "wrongpassword", "new_password": "newpassword123"},
+            format="json",
+        )
+        self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        ok_resp = self.client.post(
+            "/api/auth/change-password/",
+            {"old_password": "oldpassword123", "new_password": "newpassword123"},
+            format="json",
+        )
+        self.assertEqual(ok_resp.status_code, status.HTTP_200_OK)
+
+        # New password works for login
+        relogin = self.client.post(
+            "/api/auth/login/",
+            {"username": "rana_test", "password": "newpassword123"},
+            format="json",
+        )
+        self.assertEqual(relogin.status_code, status.HTTP_200_OK)
+
+    @override_settings(
+        EMAILJS_HOST_EMAIL="host@chambers.pk",
+        EMAILJS_SERVICE_ID="service_test",
+        EMAILJS_TEMPLATE_ID="template_test",
+        EMAILJS_PUBLIC_KEY="pub_test",
+        EMAILJS_PRIVATE_KEY="priv_test",
+    )
+    def test_otp_password_reset_flow(self):
+        with patch("automation.auth_views.requests.post") as mock_post:
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.text = "OK"
+
+            req_resp = self.client.post(
+                "/api/auth/password-reset/request-otp/",
+                {"email": "rana@chambers.pk"},
+                format="json",
+            )
+            self.assertEqual(req_resp.status_code, status.HTTP_200_OK)
+            self.assertTrue(req_resp.json()["sent"])
+            self.assertTrue(mock_post.called)
+
+        otp_record = PasswordResetOTP.objects.filter(user=self.user, is_used=False).latest("created_at")
+        verify_resp = self.client.post(
+            "/api/auth/password-reset/verify-otp/",
+            {
+                "email": "rana@chambers.pk",
+                "otp_code": otp_record.otp_code,
+                "new_password": "otpnewpassword123",
+            },
+            format="json",
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+
+        relogin = self.client.post(
+            "/api/auth/login/",
+            {"username": "rana_test", "password": "otpnewpassword123"},
+            format="json",
+        )
+        self.assertEqual(relogin.status_code, status.HTTP_200_OK)
