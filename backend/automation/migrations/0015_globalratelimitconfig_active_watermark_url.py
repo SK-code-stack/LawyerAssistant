@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('automation', '0012_socialjob_ig_container_id'),
+        ('automation', '0014_passwordresetotp_purpose'),
     ]
 
     operations = [
