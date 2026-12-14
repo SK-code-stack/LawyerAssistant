@@ -1097,6 +1097,107 @@ class MetaService:
         return result
 
     @classmethod
+    def resolve_download_media_url(cls, job: SocialJob) -> str | None:
+        """
+        Fetches a fresh downloadable media URL from Meta Graph API for a published job
+        when SocialJob.media_url is missing or expired.
+        """
+        page_id, page_token, _ = cls._get_credentials()
+        if not page_token:
+            return None
+
+        logs = job.publishing_logs.filter(status='success').exclude(meta_post_id__isnull=True).order_by('-created_at')
+        for log in logs:
+            post_id = (log.meta_post_id or '').strip()
+            if not post_id or post_id.startswith(('fb_mock_', 'ig_mock_', 'simulated_')):
+                continue
+
+            if log.platform == 'instagram':
+                ok, data, _ = cls._graph_get(
+                    post_id, {'fields': 'media_url,thumbnail_url'}, page_token, job_id=job.job_code, quiet_unsupported=True
+                )
+                if ok:
+                    url = data.get('media_url') or data.get('thumbnail_url')
+                    if url:
+                        return url
+
+            elif log.platform == 'facebook':
+                token = cls._resolve_page_access_token(page_id, page_token) if page_id else page_token
+                if '_' in post_id:
+                    ok, data, _ = cls._graph_get(
+                        post_id, {'fields': 'full_picture'}, token, job_id=job.job_code, quiet_unsupported=True
+                    )
+                    if ok and data.get('full_picture'):
+                        return data['full_picture']
+                else:
+                    ok, data, _ = cls._graph_get(
+                        post_id, {'fields': 'source,picture'}, token, job_id=job.job_code, quiet_unsupported=True
+                    )
+                    if ok:
+                        url = data.get('source') or data.get('picture')
+                        if url:
+                            return url
+        return None
+
+    @classmethod
+    def delete_facebook_post(cls, job: SocialJob) -> tuple[bool, str | None]:
+        """
+        Deletes the Facebook Page Post or Video via Graph API DELETE /{meta_post_id}.
+        Returns (ok, error_message).
+        If Meta reports the post no longer exists, returns (True, None) so history cleanup proceeds.
+        """
+        page_id, page_token, _ = cls._get_credentials()
+        if not page_token:
+            return False, 'Meta access token is not configured.'
+
+        fb_log = (
+            job.publishing_logs.filter(platform='facebook', status='success')
+            .exclude(meta_post_id__isnull=True)
+            .order_by('-created_at')
+            .first()
+        )
+        if not fb_log or not fb_log.meta_post_id:
+            return True, None
+
+        post_id = fb_log.meta_post_id.strip()
+        if post_id.startswith(('fb_mock_', 'simulated_')):
+            return True, None
+
+        token = cls._resolve_page_access_token(page_id, page_token) if page_id else page_token
+        try:
+            resp = requests.delete(
+                f"{cls.BASE_URL}/{post_id}",
+                params={'access_token': token},
+                timeout=15,
+            )
+            try:
+                payload = resp.json() if resp.content else {}
+            except Exception:
+                payload = {}
+
+            if resp.ok and payload.get('success', True):
+                return True, None
+
+            err_obj = payload.get('error', {}) if isinstance(payload, dict) else {}
+            code = err_obj.get('code')
+            subcode = err_obj.get('error_subcode')
+            msg = err_obj.get('message') or f"HTTP {resp.status_code}"
+            msg_lower = str(msg).lower()
+
+            # Treat already-deleted / non-existent post as deleted
+            if resp.status_code == 404 or (code == 100 and ('does not exist' in msg_lower or subcode == 33)):
+                return True, None
+
+            if code in (10, 200) or resp.status_code == 403:
+                return False, 'Missing permission: pages_manage_posts'
+            if code == 190 or resp.status_code == 401:
+                return False, 'Meta access token expired or invalid'
+            return False, str(msg)[:200]
+        except Exception as exc:
+            logger.warning("Facebook delete failed [job=%s post=%s]: %s", job.job_code, post_id, exc)
+            return False, str(exc)[:200]
+
+    @classmethod
     def cleanup_expired_published_reels(cls, retention_days: int = 3) -> int:
         """
         Deletes reel videos from Supabase Storage once `retention_days` (default 3)

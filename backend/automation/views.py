@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.db import connection
+from django.http import HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -683,7 +684,7 @@ class HistoryListView(APIView):
         except Exception as e:
             logger.exception("Reel cleanup failed: %s", e)
 
-        jobs = list(SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50])
+        jobs = list(SocialJob.objects.exclude(status__in=['draft', 'deleted']).order_by('-created_at')[:50])
         serializer = HistoryRecordSerializer(jobs, many=True)
         records_data = list(serializer.data)
         for rec in records_data:
@@ -764,6 +765,118 @@ class HistoryDebugView(APIView):
                 'publishing_logs': logs,
                 'graph_api_version': MetaService.GRAPH_API_VERSION,
                 'debug_sync': debug_result,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class HistoryDownloadView(APIView):
+    """
+    GET /api/history/<job_identifier>/download/
+    Streams the media file (image or video) for a history record with Content-Disposition
+    so downloads work without browser CORS issues.
+    Source order: stored job.media_url (local or remote) -> Meta Graph API media URL.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, job_identifier):
+        import mimetypes
+        import requests as http_requests
+
+        job = get_job_by_identifier(job_identifier)
+        if not job or job.status == 'deleted':
+            return Response({"error": "No downloadable media for this post."}, status=status.HTTP_404_NOT_FOUND)
+
+        # 1. Try stored local file
+        local_path = MetaService._resolve_local_media_path(job.media_url)
+        if local_path and local_path.is_file():
+            ctype, _ = mimetypes.guess_type(str(local_path))
+            ctype = ctype or ('video/mp4' if job.media_type == 'video' else 'image/png')
+            ext = local_path.suffix or ('.mp4' if 'video' in ctype else '.png')
+            resp = HttpResponse(local_path.read_bytes(), content_type=ctype)
+            resp['Content-Disposition'] = f'attachment; filename="{job.job_code}{ext}"'
+            return resp
+
+        # 2. Try stored remote URL, then Meta Graph API fallback
+        candidate_urls = []
+        if job.media_url and job.media_url.startswith(('http://', 'https://')):
+            candidate_urls.append(job.media_url)
+
+        meta_url = MetaService.resolve_download_media_url(job)
+        if meta_url and meta_url not in candidate_urls:
+            candidate_urls.append(meta_url)
+
+        for url in candidate_urls:
+            try:
+                upstream = http_requests.get(url, stream=True, timeout=30)
+                if upstream.ok:
+                    ctype = (upstream.headers.get('Content-Type') or '').split(';')[0].strip()
+                    if not ctype or ctype == 'application/octet-stream':
+                        ctype = 'video/mp4' if (job.media_type == 'video' or '.mp4' in url.lower()) else 'image/jpeg'
+                    ext = '.mp4' if 'video' in ctype else ('.png' if 'png' in ctype else '.jpg')
+                    streaming_resp = StreamingHttpResponse(
+                        upstream.iter_content(chunk_size=65536),
+                        content_type=ctype,
+                    )
+                    streaming_resp['Content-Disposition'] = f'attachment; filename="{job.job_code}{ext}"'
+                    content_len = upstream.headers.get('Content-Length')
+                    if content_len:
+                        streaming_resp['Content-Length'] = content_len
+                    return streaming_resp
+            except Exception as exc:
+                logger.warning("Media download stream failed for %s (%s): %s", job.job_code, url, exc)
+
+        return Response(
+            {"error": "No downloadable media for this post."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+
+class HistoryDeleteView(APIView):
+    """
+    DELETE /api/history/<job_identifier>/
+    Removes a post from history (soft-deletes SocialJob with status='deleted' so
+    PublishingLog.meta_post_id remains and sync_recent_meta_posts never re-imports it).
+    Optionally deletes from Facebook first if delete_from_facebook=true.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, job_identifier):
+        job = get_job_by_identifier(job_identifier)
+        if not job or job.status == 'deleted':
+            return Response({"error": "History record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        raw_flag = request.data.get('delete_from_facebook')
+        if raw_flag is None:
+            raw_flag = request.query_params.get('delete_from_facebook', False)
+        delete_from_fb = str(raw_flag).strip().lower() in ('true', '1', 'yes')
+
+        fb_status = 'skipped'
+        ig_status = 'not_supported' if job.platform in ('instagram', 'both') else 'skipped'
+
+        if delete_from_fb and job.platform in ('facebook', 'both'):
+            fb_ok, fb_err = MetaService.delete_facebook_post(job)
+            if not fb_ok:
+                return Response(
+                    {
+                        'removed_from_history': False,
+                        'facebook': 'failed',
+                        'instagram': ig_status,
+                        'error': fb_err or 'Failed to delete post from Facebook.',
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            fb_status = 'deleted'
+
+        job.status = 'deleted'
+        job.save(update_fields=['status', 'updated_at'])
+
+        return Response(
+            {
+                'removed_from_history': True,
+                'id': job.job_code,
+                'facebook': fb_status,
+                'instagram': ig_status,
             },
             status=status.HTTP_200_OK,
         )

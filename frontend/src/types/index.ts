@@ -142,3 +142,11 @@ export interface HistoryResponse {
   synced_at?: string;
 }
 
+export interface HistoryDeleteResult {
+  removed_from_history: boolean;
+  id?: string;
+  facebook: 'deleted' | 'skipped' | 'failed';
+  instagram: 'not_supported' | 'skipped';
+  error?: string;
+}
+

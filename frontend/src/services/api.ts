@@ -1,4 +1,4 @@
-import { SocialJob, HistoryRecord, HistoryResponse, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
+import { SocialJob, HistoryRecord, HistoryResponse, HistoryDeleteResult, PlatformChoice, FormatChoice, ScheduleChoice, AudioLanguage } from '../types';
 import { parseSpokenCommand, generateMockJob } from './mockData';
 
 const BASE_URL = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/+$/, '');
@@ -520,6 +520,50 @@ export const api = {
       console.warn('Fetch history warning:', err);
     }
     return { records: [], sync_errors: [] };
+  },
+
+  /**
+   * Streams media for a history record via backend proxy (avoids Meta CDN CORS issues).
+   */
+  async downloadHistoryMedia(jobId: string): Promise<{ blob: Blob; filename: string }> {
+    const resp = await authFetch(`${BASE_URL}/api/history/${encodeURIComponent(jobId)}/download/`);
+    if (!resp.ok) {
+      let msg = 'No downloadable media for this post.';
+      try {
+        const errData = await resp.json();
+        if (errData?.error) msg = errData.error;
+      } catch {
+        // ignore JSON parse failure
+      }
+      const err = new Error(msg) as Error & { status?: number };
+      err.status = resp.status;
+      throw err;
+    }
+    const blob = await resp.blob();
+    if (!blob || blob.size === 0) {
+      throw new Error('No downloadable media for this post.');
+    }
+    const disp = resp.headers.get('Content-Disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    const ext = blob.type.includes('video') ? 'mp4' : (blob.type.includes('png') ? 'png' : 'jpg');
+    const filename = match?.[1] || `${jobId}.${ext}`;
+    return { blob, filename };
+  },
+
+  /**
+   * Deletes a history record (and optionally deletes the post from Facebook).
+   */
+  async deleteHistoryRecord(jobId: string, deleteFromFacebook = false): Promise<HistoryDeleteResult> {
+    const resp = await authFetch(`${BASE_URL}/api/history/${encodeURIComponent(jobId)}/`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delete_from_facebook: deleteFromFacebook }),
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data?.error || 'Could not delete history record.');
+    }
+    return data as HistoryDeleteResult;
   },
 
   /**

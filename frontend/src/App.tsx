@@ -814,6 +814,11 @@ export function App() {
             });
           }
         }}
+        onDeleteHistoryRecord={async (recordId, deleteFromFacebook) => {
+          const result = await api.deleteHistoryRecord(recordId, deleteFromFacebook);
+          setHistoryList((prev) => prev.filter((r) => r.id !== recordId));
+          return result;
+        }}
       />
 
       {/* 9. Chambers Video Outro Settings Modal */}

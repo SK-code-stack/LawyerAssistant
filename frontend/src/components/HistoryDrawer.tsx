@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HistoryRecord, HistorySyncError, HistoryTotals, PlatformChoice } from '../types';
+import { HistoryDeleteResult, HistoryRecord, HistorySyncError, HistoryTotals, PlatformChoice } from '../types';
+import { api } from '../services/api';
 import {
   X,
   Calendar,
@@ -76,6 +77,7 @@ interface HistoryDrawerProps {
   onSelectRecord?: (record: HistoryRecord) => void;
   onRerunTopic?: (topic: string) => void;
   onDeleteRecord?: (recordId: string) => Promise<void> | void;
+  onDeleteHistoryRecord?: (recordId: string, deleteFromFacebook: boolean) => Promise<HistoryDeleteResult>;
 }
 
 export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
@@ -91,13 +93,28 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   onSelectRecord,
   onRerunTopic,
   onDeleteRecord,
+  onDeleteHistoryRecord,
 }) => {
   const [filterPlatform, setFilterPlatform] = useState<'all' | 'instagram' | 'facebook'>('all');
   const [showScheduledOnly, setShowScheduledOnly] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [noMediaIds, setNoMediaIds] = useState<Record<string, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<HistoryRecord | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [showSyncErrors, setShowSyncErrors] = useState(false);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     if (!isOpen || !onSilentRefresh) return;
@@ -123,15 +140,16 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return `${plat} sync error${err.code ? ` (#${err.code})` : ''}`;
   };
 
+  const isMediaUnavailable = (item: HistoryRecord): boolean => {
+    if (noMediaIds[item.id]) return true;
+    return item.mediaType === 'none' && !item.mediaUrl && !item.facebookUrl && !item.instagramUrl;
+  };
+
   const handleDownloadMedia = async (item: HistoryRecord) => {
-    if (!item.mediaUrl) return;
+    if (isMediaUnavailable(item)) return;
     setDownloadingId(item.id);
-    const ext = item.mediaType === 'video' || item.mediaUrl.toLowerCase().includes('.mp4') ? 'mp4' : 'png';
-    const filename = `${item.id || 'reel'}.${ext}`;
     try {
-      const resp = await fetch(item.mediaUrl);
-      if (!resp.ok) throw new Error('Download failed');
-      const blob = await resp.blob();
+      const { blob, filename } = await api.downloadHistoryMedia(item.id);
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
@@ -140,10 +158,33 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-    } catch {
-      window.open(item.mediaUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: any) {
+      if (err?.status === 404 || String(err?.message || '').toLowerCase().includes('no downloadable media')) {
+        setNoMediaIds((prev) => ({ ...prev, [item.id]: true }));
+      }
+      showToast('error', err?.message || 'Could not download media for this post.');
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const handleConfirmHistoryDelete = async (deleteFromFacebook: boolean) => {
+    if (!deleteTarget || !onDeleteHistoryRecord) return;
+    setDeletingId(deleteTarget.id);
+    setDeleteModalError(null);
+    try {
+      const res = await onDeleteHistoryRecord(deleteTarget.id, deleteFromFacebook);
+      const parts = ['Removed from history.'];
+      if (res.facebook === 'deleted') parts.push('Facebook post deleted.');
+      if (res.instagram === 'not_supported') parts.push('Instagram: delete manually.');
+      setDeleteTarget(null);
+      showToast('success', parts.join(' '));
+    } catch (err: any) {
+      const msg = err?.message || 'Could not delete post.';
+      setDeleteModalError(msg);
+      showToast('error', msg);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -640,18 +681,26 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         {item.format.toUpperCase()} · {item.platform === 'both' ? 'IG + FB' : item.platform.toUpperCase()}
                       </span>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        {item.status === 'Published' && item.mediaUrl && !item.mediaExpired && (
-                          <button
-                            type="button"
-                            disabled={downloadingId === item.id}
-                            onClick={() => handleDownloadMedia(item)}
-                            className="text-[#3FB68B] hover:text-[#5eead4] flex items-center space-x-1 px-2.5 py-1 rounded bg-[#3FB68B]/10 hover:bg-[#3FB68B]/20 border border-[#3FB68B]/30 transition-colors disabled:opacity-50"
-                            title="Download published reel/media"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>{downloadingId === item.id ? 'Saving...' : 'Download'}</span>
-                          </button>
-                        )}
+                        {item.status === 'Published' && (() => {
+                          const unavailable = isMediaUnavailable(item);
+                          const isDownloading = downloadingId === item.id;
+                          return (
+                            <button
+                              type="button"
+                              disabled={unavailable || isDownloading}
+                              onClick={() => handleDownloadMedia(item)}
+                              className="text-[#3FB68B] hover:text-[#5eead4] flex items-center space-x-1 px-2.5 py-1 rounded bg-[#3FB68B]/10 hover:bg-[#3FB68B]/20 border border-[#3FB68B]/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                              title={unavailable ? 'No downloadable media for this post' : 'Download published media'}
+                            >
+                              {isDownloading ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              <span>{isDownloading ? 'Saving...' : 'Download'}</span>
+                            </button>
+                          );
+                        })()}
                         {(item.status === 'Pending' || item.status === 'Scheduled' || item.status === 'Failed') && onDeleteRecord && (
                           <button
                             type="button"
@@ -666,6 +715,21 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             }}
                             className="text-rose-400 hover:text-rose-300 flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors disabled:opacity-50"
                             title="Delete scheduled reel and free this day's slot"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{deletingId === item.id ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        )}
+                        {item.status !== 'Pending' && item.status !== 'Scheduled' && item.status !== 'Failed' && onDeleteHistoryRecord && (
+                          <button
+                            type="button"
+                            disabled={deletingId === item.id}
+                            onClick={() => {
+                              setDeleteModalError(null);
+                              setDeleteTarget(item);
+                            }}
+                            className="text-rose-400 hover:text-rose-300 flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors disabled:opacity-50"
+                            title="Delete from history or Facebook"
                           >
                             <Trash2 className="w-3 h-3" />
                             <span>{deletingId === item.id ? 'Deleting...' : 'Delete'}</span>
@@ -704,10 +768,95 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               )}
             </div>
 
+            {/* Toast Notification */}
+            {toast && (
+              <div
+                className={`mx-4 mb-2 px-3 py-2 rounded-lg border text-xs flex items-center justify-between ${
+                  toast.type === 'error'
+                    ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200'
+                }`}
+              >
+                <span>{toast.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  className="ml-2 text-current opacity-70 hover:opacity-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Drawer Footer */}
             <div className="p-4 border-t border-white/[0.08] bg-[#111A2E] text-center text-[11px] text-[#9AA4B8]">
               High Court Bar Association Lahore Archive · Connected to Meta Graph API
             </div>
+
+            {/* In-App Delete Confirmation Modal */}
+            {deleteTarget && (
+              <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="w-full max-w-sm rounded-xl bg-[#111A2E] border border-white/10 shadow-2xl p-4 space-y-3">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h4 className="font-serif text-base font-semibold text-[#F3EEE3]">Delete Post</h4>
+                      <p className="text-xs text-[#9AA4B8] mt-0.5 line-clamp-2">{deleteTarget.title}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => setDeleteTarget(null)}
+                      className="p-1 rounded text-[#9AA4B8] hover:text-[#F3EEE3] disabled:opacity-50"
+                      aria-label="Close delete confirmation"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {(deleteTarget.platform === 'instagram' || deleteTarget.platform === 'both') && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-200">
+                      Instagram does not allow deleting posts through the API. Delete it manually in the Instagram app.
+                    </div>
+                  )}
+
+                  {deleteModalError && (
+                    <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-200">
+                      {deleteModalError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col space-y-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => handleConfirmHistoryDelete(false)}
+                      className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-[#16223A] hover:bg-[#1C2B4A] text-[#F3EEE3] border border-white/10 transition-colors disabled:opacity-50"
+                    >
+                      {deletingId === deleteTarget.id ? 'Deleting...' : 'Remove from history only'}
+                    </button>
+                    {(deleteTarget.platform === 'facebook' || deleteTarget.platform === 'both') && (
+                      <button
+                        type="button"
+                        disabled={deletingId === deleteTarget.id}
+                        onClick={() => handleConfirmHistoryDelete(true)}
+                        className="w-full py-2 px-3 rounded-lg text-xs font-medium bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 transition-colors disabled:opacity-50"
+                      >
+                        {deletingId === deleteTarget.id ? 'Deleting...' : 'Also delete from Facebook'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={deletingId === deleteTarget.id}
+                      onClick={() => setDeleteTarget(null)}
+                      className="w-full py-1.5 px-3 rounded-lg text-xs text-[#9AA4B8] hover:text-[#F3EEE3] transition-colors disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </motion.div>
         </>
       )}
