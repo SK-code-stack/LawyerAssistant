@@ -73,6 +73,7 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
     mediaExpiresAt = serializers.SerializerMethodField()
     facebookUrl = serializers.SerializerMethodField()
     instagramUrl = serializers.SerializerMethodField()
+    platformMetrics = serializers.SerializerMethodField()
     scheduledFor = serializers.SerializerMethodField()
 
     class Meta:
@@ -96,6 +97,7 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
             'postUrl',
             'facebookUrl',
             'instagramUrl',
+            'platformMetrics',
             'mediaUrl',
             'mediaType',
             'mediaExpired',
@@ -123,6 +125,14 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
 
     def get_instagramUrl(self, obj):
         return self._get_platform_url(obj, 'instagram')
+
+    def get_platformMetrics(self, obj):
+        result = {}
+        for plat in ('facebook', 'instagram'):
+            log = obj.publishing_logs.filter(platform=plat, status='success').order_by('-created_at').first()
+            if log and isinstance(log.response_payload, dict) and isinstance(log.response_payload.get('metrics'), dict):
+                result[plat] = log.response_payload['metrics']
+        return result or None
 
     def get_mediaExpired(self, obj):
         return bool(obj.media_deleted_at)

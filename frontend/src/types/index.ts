@@ -99,6 +99,10 @@ export interface HistoryRecord {
   postUrl?: string;
   facebookUrl?: string | null;
   instagramUrl?: string | null;
+  platformMetrics?: {
+    facebook?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
+    instagram?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
+  } | null;
   mediaUrl?: string | null;
   mediaType?: 'image' | 'video' | 'none';
   mediaExpired?: boolean;

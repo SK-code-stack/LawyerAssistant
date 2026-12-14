@@ -162,12 +162,32 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Single source of truth for per-post metrics (used by both per-post cards and top totals)
-  const getPostLikes = (r: HistoryRecord): number => Number(r.likes) || 0;
-  const getPostShares = (r: HistoryRecord): number => Number(r.shares) || 0;
-  const getPostComments = (r: HistoryRecord): number => Number(r.comments) || 0;
-  const getPostViews = (r: HistoryRecord): number =>
-    parseMetricNumber(r.views) || parseMetricNumber(r.reach);
+  // Single source of truth for per-post metrics (respects active platform filter when breakdown exists)
+  const getActivePlatformSlice = (r: HistoryRecord) => {
+    if (filterPlatform !== 'all' && r.platform === 'both' && r.platformMetrics) {
+      return r.platformMetrics[filterPlatform] || null;
+    }
+    return null;
+  };
+  const getPostLikes = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.likes !== undefined ? slice.likes : r.likes) || 0;
+  };
+  const getPostShares = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.shares !== undefined ? slice.shares : r.shares) || 0;
+  };
+  const getPostComments = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    return Number(slice?.comments !== undefined ? slice.comments : r.comments) || 0;
+  };
+  const getPostViews = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    if (slice && (slice.views !== undefined || slice.reach !== undefined)) {
+      return parseMetricNumber(slice.views) || parseMetricNumber(slice.reach);
+    }
+    return parseMetricNumber(r.views) || parseMetricNumber(r.reach);
+  };
 
   // Top cards always equal the sum of the visible per-post values for the current filter
   const publishedFiltered = filteredRecords.filter((r) => r.status === 'Published');
@@ -584,6 +604,35 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       </div>
                       );
                     })()}
+
+                    {item.status === 'Published' &&
+                      filterPlatform === 'all' &&
+                      item.platform === 'both' &&
+                      item.platformMetrics &&
+                      (item.platformMetrics.facebook || item.platformMetrics.instagram) && (
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#9AA4B8] px-1">
+                          {item.platformMetrics.facebook && (
+                            <span>
+                              FB: {formatCompactNumber(item.platformMetrics.facebook.likes || 0)} likes ·{' '}
+                              {formatCompactNumber(
+                                parseMetricNumber(item.platformMetrics.facebook.views) ||
+                                  parseMetricNumber(item.platformMetrics.facebook.reach)
+                              )}{' '}
+                              views
+                            </span>
+                          )}
+                          {item.platformMetrics.instagram && (
+                            <span>
+                              IG: {formatCompactNumber(item.platformMetrics.instagram.likes || 0)} likes ·{' '}
+                              {formatCompactNumber(
+                                parseMetricNumber(item.platformMetrics.instagram.views) ||
+                                  parseMetricNumber(item.platformMetrics.instagram.reach)
+                              )}{' '}
+                              views
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                     {/* Action buttons */}
                     <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px]">
