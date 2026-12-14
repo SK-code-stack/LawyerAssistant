@@ -109,8 +109,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 5 * 1024 * 1024) {
-      setStatusMsg({ type: 'error', text: 'Image must be under 5 MB.' });
+    const isMp4 = file.type === 'video/mp4' || file.name.toLowerCase().endsWith('.mp4');
+    const maxBytes = isMp4 ? 25 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setStatusMsg({ type: 'error', text: isMp4 ? 'MP4 outro must be under 25 MB.' : 'Image must be under 5 MB.' });
       return;
     }
 
@@ -323,6 +325,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       ? `${import.meta.env.VITE_BACKEND_URL}${activeCardUrl}`
       : activeCardUrl;
   const displayedImage = previewUrl || resolvedActiveUrl;
+  const isOutroMp4 = selectedFile
+    ? selectedFile.type === 'video/mp4' || selectedFile.name.toLowerCase().endsWith('.mp4')
+    : Boolean(resolvedActiveUrl && resolvedActiveUrl.toLowerCase().split('?')[0].endsWith('.mp4'));
 
   const rawWmUrl = activeWatermarkUrl || defaultWatermarkPath;
   const resolvedWatermarkUrl =
@@ -448,14 +453,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 <>
                   <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
                     <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
-                      <div className="font-semibold text-[#DFBE6E]">Recommended Card Size</div>
-                      <div>1080 × 1920 px · 9:16 Vertical · PNG or JPG (under 5 MB)</div>
+                      <div className="font-semibold text-[#DFBE6E]">Recommended Outro Asset</div>
+                      <div>1080 × 1920 px · 9:16 Vertical · 3s MP4 (under 25 MB) or PNG/JPG (under 5 MB)</div>
                     </div>
 
                     <div className="flex flex-col items-center">
                       <div className="w-40 aspect-[9/16] rounded-xl bg-[#0A1020] border border-white/[0.1] overflow-hidden flex items-center justify-center relative">
                         {isLoading ? (
                           <span className="text-xs text-[#9AA4B8]">Loading...</span>
+                        ) : displayedImage && isOutroMp4 ? (
+                          <video
+                            src={displayedImage}
+                            controls
+                            muted
+                            loop
+                            playsInline
+                            className="w-full h-full object-cover"
+                          />
                         ) : displayedImage ? (
                           <img
                             src={displayedImage}
@@ -483,7 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/jpg"
+                      accept="video/mp4,image/png,image/jpeg,image/jpg"
                       onChange={handleFileChange}
                       className="hidden"
                     />
@@ -494,7 +508,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                       className="w-full py-3 px-4 rounded-xl border border-dashed border-[#C8A24A]/50 bg-[#0A1020] hover:bg-[#16223A] text-sm font-medium text-[#F3EEE3] flex items-center justify-center space-x-2 transition-colors"
                     >
                       <Upload className="w-4 h-4 text-[#C8A24A]" />
-                      <span>{selectedFile ? selectedFile.name : 'Choose Image Card from Gallery'}</span>
+                      <span>{selectedFile ? selectedFile.name : 'Choose 3s MP4 Outro or Image Card'}</span>
                     </button>
 
                     {statusMsg && (

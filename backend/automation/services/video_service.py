@@ -609,6 +609,13 @@ class VideoService:
         except Exception:
             return False
 
+    @staticmethod
+    def _is_mp4_outro(outro_bytes: bytes, outro_url: str | None = None) -> bool:
+        clean_url = (outro_url or '').lower().split('?')[0]
+        if clean_url.endswith('.mp4'):
+            return True
+        return b'ftyp' in (outro_bytes[:32] if outro_bytes else b'')
+
     @classmethod
     def assemble_reel(
         cls,
@@ -621,7 +628,7 @@ class VideoService:
         """
         Assembles the reel in a single FFmpeg pass by overlaying the reusable transparent
         PNG watermark ONLY onto the AI-generated video content (`[0:v]`) and then
-        appending the untouched 3-second Chambers Outro Card (`[1:v]`).
+        appending the untouched 3-second Chambers Outro (MP4 video or static image).
         """
         if not outro_bumper_url:
             outro_bumper_url = cls.get_or_create_outro_bumper_url()
@@ -633,6 +640,8 @@ class VideoService:
             raise RuntimeError("FFmpeg is not available; cannot process and watermark generated video.")
 
         wm_bytes = cls.get_active_watermark_bytes(watermark_url=watermark_url)
+        outro_bytes = cls.get_active_outro_card_bytes(outro_bumper_url)
+        is_mp4_outro = cls._is_mp4_outro(outro_bytes, outro_bumper_url)
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -640,9 +649,9 @@ class VideoService:
                 with open(in_video, 'wb') as f:
                     f.write(prompt_video_bytes)
 
-                card_png = os.path.join(tmpdir, "outro_card.png")
-                with open(card_png, 'wb') as f:
-                    f.write(cls.get_active_outro_card_bytes(outro_bumper_url))
+                outro_path = os.path.join(tmpdir, "outro_video.mp4" if is_mp4_outro else "outro_card.png")
+                with open(outro_path, 'wb') as f:
+                    f.write(outro_bytes)
 
                 wm_png = os.path.join(tmpdir, "watermark.png")
                 with open(wm_png, 'wb') as f:
@@ -652,16 +661,73 @@ class VideoService:
                 content_duration = meta['duration']
                 has_audio = meta['has_audio']
 
+                outro_has_audio = False
+                outro_duration = 3.0
+                if is_mp4_outro:
+                    outro_meta = cls.probe_video_metadata(outro_path, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+                    outro_has_audio = outro_meta['has_audio']
+                    if outro_meta['duration'] > 0:
+                        outro_duration = outro_meta['duration']
+
                 out_master = os.path.join(tmpdir, f"master_{total_duration}s.mp4")
 
-                # Single-pass encoding: overlay transparent PNG on AI content ONLY, then concat untouched 3s outro
+                # Single-pass encoding: overlay transparent PNG on AI content ONLY, then concat untouched outro
                 scale_pad = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
                 wm_prep = "[2:v]format=rgba,scale=1080:1920:force_original_aspect_ratio=decrease[wm]"
-                if has_audio:
+
+                if is_mp4_outro:
+                    cmd = [ffmpeg_bin, "-y", "-i", in_video, "-i", outro_path, "-i", wm_png]
+                    if has_audio and outro_has_audio:
+                        filter_complex = (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];"
+                            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo[a1];"
+                            f"[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
+                        )
+                        cmd += ["-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out_master]
+                    elif has_audio and not outro_has_audio:
+                        cmd += ["-f", "lavfi", "-t", f"{outro_duration:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+                        filter_complex = (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];"
+                            f"[v0][a0][v1][3:a]concat=n=2:v=1:a=1[v][a]"
+                        )
+                        cmd += ["-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out_master]
+                    elif not has_audio and outro_has_audio:
+                        cmd += ["-f", "lavfi", "-t", f"{max(content_duration, 0.1):.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+                        filter_complex = (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo[a1];"
+                            f"[v0][3:a][v1][a1]concat=n=2:v=1:a=1[v][a]"
+                        )
+                        cmd += ["-filter_complex", filter_complex, "-map", "[v]", "-map", "[a]",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out_master]
+                    else:
+                        filter_complex = (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[v0][v1]concat=n=2:v=1:a=0[v]"
+                        )
+                        cmd += ["-filter_complex", filter_complex, "-map", "[v]",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                "-movflags", "+faststart", out_master]
+                elif has_audio:
                     cmd = [
                         ffmpeg_bin, "-y",
                         "-i", in_video,
-                        "-loop", "1", "-t", "3", "-i", card_png,
+                        "-loop", "1", "-t", "3", "-i", outro_path,
                         "-i", wm_png,
                         "-f", "lavfi", "-t", "3", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                         "-filter_complex",
@@ -682,7 +748,7 @@ class VideoService:
                     cmd = [
                         ffmpeg_bin, "-y",
                         "-i", in_video,
-                        "-loop", "1", "-t", "3", "-i", card_png,
+                        "-loop", "1", "-t", "3", "-i", outro_path,
                         "-i", wm_png,
                         "-filter_complex",
                         (

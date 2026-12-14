@@ -935,41 +935,80 @@ class OutroCardSettingsView(APIView):
         uploaded_file = request.FILES.get('image') or request.FILES.get('file')
         if not uploaded_file:
             return Response(
-                {"error": "Please select an image file (PNG or JPG)."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if uploaded_file.size > 5 * 1024 * 1024:
-            return Response(
-                {"error": "Image must be under 5 MB."},
+                {"error": "Please select a 3-second MP4 video or PNG/JPG image."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         content_type = (uploaded_file.content_type or '').lower()
-        if content_type and content_type not in ('image/png', 'image/jpeg', 'image/jpg', 'image/webp'):
+        orig_name = os.path.basename(uploaded_file.name or 'outro_card.png')
+        is_mp4 = content_type == 'video/mp4' or orig_name.lower().endswith('.mp4')
+
+        max_bytes = 25 * 1024 * 1024 if is_mp4 else 5 * 1024 * 1024
+        if uploaded_file.size > max_bytes:
             return Response(
-                {"error": "Unsupported format. Please upload a PNG or JPG image."},
+                {"error": "MP4 outro must be under 25 MB." if is_mp4 else "Image must be under 5 MB."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate readable image via Pillow on in-memory bytes
+        if not is_mp4 and content_type and content_type not in ('image/png', 'image/jpeg', 'image/jpg', 'image/webp'):
+            return Response(
+                {"error": "Unsupported format. Please upload a 3-second MP4 video or PNG/JPG image."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         import io
+        import tempfile
         from PIL import Image
         from automation.services.storage_service import StorageService
 
-        try:
-            uploaded_file.seek(0)
-            raw_bytes = uploaded_file.read()
-            img = Image.open(io.BytesIO(raw_bytes))
-            img.verify()
-        except Exception:
-            return Response(
-                {"error": "Invalid image file. Please upload a valid PNG or JPG."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        uploaded_file.seek(0)
+        raw_bytes = uploaded_file.read()
 
-        safe_name = os.path.basename(uploaded_file.name or 'outro_card.png')
-        mime = content_type if content_type in ('image/png', 'image/jpeg', 'image/jpg', 'image/webp') else 'image/png'
+        if is_mp4:
+            if b'ftyp' not in raw_bytes[:32]:
+                return Response(
+                    {"error": "Invalid MP4 file. Please upload a valid 3-second 9:16 MP4 video."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            ffmpeg_bin = VideoService._find_ffmpeg()
+            ffprobe_bin = VideoService._find_ffprobe(ffmpeg_bin)
+            if ffmpeg_bin or ffprobe_bin:
+                try:
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        tmp_mp4 = os.path.join(tmpdir, 'outro_check.mp4')
+                        with open(tmp_mp4, 'wb') as f:
+                            f.write(raw_bytes)
+                        meta = VideoService.probe_video_metadata(tmp_mp4, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+                    w, h = meta['width'], meta['height']
+                    if h <= 0 or abs((w / h) - (9.0 / 16.0)) > 0.05:
+                        return Response(
+                            {"error": f"MP4 outro must have a 9:16 portrait aspect ratio (recommended 1080×1920, got {w}×{h})."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    if meta['duration'] <= 0 or meta['duration'] > 5.0:
+                        return Response(
+                            {"error": f"MP4 outro must be ~3 seconds long (got {meta['duration']:.1f}s, max 5.0s)."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                except Exception as e:
+                    return Response(
+                        {"error": f"Invalid MP4 outro video: {e}"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            mime = 'video/mp4'
+            safe_name = orig_name if orig_name.lower().endswith('.mp4') else f"{orig_name}.mp4"
+        else:
+            try:
+                img = Image.open(io.BytesIO(raw_bytes))
+                img.verify()
+            except Exception:
+                return Response(
+                    {"error": "Invalid image file. Please upload a valid PNG, JPG, or MP4."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            safe_name = orig_name
+            mime = content_type if content_type in ('image/png', 'image/jpeg', 'image/jpg', 'image/webp') else 'image/png'
+
         url = StorageService.upload_file(raw_bytes, f"pc_{safe_name}", content_type=mime)
 
         config = GlobalRateLimitConfig.get_config()

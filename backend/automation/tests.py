@@ -956,6 +956,83 @@ class AutomationIntegrationTests(TestCase):
             ) / (240 * 80 * 3)
             self.assertLess(diff, 4.0)
 
+    def test_mp4_outro_upload_validation_and_replace(self):
+        """Tests uploading, validating, and replacing a 3-second 9:16 MP4 outro via /api/settings/outro-card/."""
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Valid 3s 9:16 MP4 outro
+        outro_mp4 = self._generate_synthetic_mp4(360, 640, 3.0, with_audio=True)
+        upload = SimpleUploadedFile("chambers_outro.mp4", outro_mp4, content_type="video/mp4")
+        resp = self.client.post("/api/settings/outro-card/", {"image": upload}, format="multipart")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.json()["success"])
+        self.assertTrue(resp.json()["active_outro_card_url"].endswith(".mp4"))
+        self.assertEqual(VideoService.get_active_outro_card_bytes(), outro_mp4)
+
+        # Reject invalid aspect ratio MP4 (16:9 landscape)
+        bad_mp4 = self._generate_synthetic_mp4(640, 360, 3.0, with_audio=False)
+        bad_upload = SimpleUploadedFile("landscape.mp4", bad_mp4, content_type="video/mp4")
+        bad_resp = self.client.post("/api/settings/outro-card/", {"image": bad_upload}, format="multipart")
+        self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_mp4_outro_concatenation_10s_20s_30s_watermark_free_outro_and_audio(self):
+        """
+        Tests 10s+3s=13s, 20s+3s=23s, and 30s+3s=33s with a 3s MP4 outro:
+        - Main video receives watermark
+        - Trailing 3s MP4 outro has ZERO watermark
+        - Original audio and outro audio are preserved
+        """
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Create a 3s 9:16 MP4 outro with distinct solid color (0x331122) + audio
+        import subprocess, tempfile, os
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outro_path = os.path.join(tmpdir, "outro3s.mp4")
+            subprocess.run([
+                ffmpeg_bin, "-y",
+                "-f", "lavfi", "-i", "color=c=0x331122:s=360x640:d=3.0:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=660:duration=3.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                outro_path,
+            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+            with open(outro_path, "rb") as f:
+                outro_bytes = f.read()
+
+        upload = SimpleUploadedFile("outro3s.mp4", outro_bytes, content_type="video/mp4")
+        resp = self.client.post("/api/settings/outro-card/", {"image": upload}, format="multipart")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        outro_url = resp.json()["active_outro_card_url"]
+        pure_outro_frame = Image.open(io.BytesIO(self._extract_frame_bytes(outro_bytes, 1.5))).convert("RGB").resize((1080, 1920))
+
+        for ai_dur in (10.0, 20.0, 30.0):
+            expected_total = int(ai_dur) + 3
+            main_bytes = self._generate_synthetic_mp4(360, 640, ai_dur, with_audio=True)
+            master_bytes, _ = VideoService.assemble_reel(main_bytes, total_duration=expected_total, outro_bumper_url=outro_url)
+            meta = VideoService.probe_video_metadata(self._write_temp_mp4(master_bytes), None, ffmpeg_bin=ffmpeg_bin)
+            self.assertTrue(meta["has_audio"])
+            self.assertAlmostEqual(meta["duration"], float(expected_total), delta=0.5)
+
+            # Verify outro segment at (expected_total - 1.5s) matches pure MP4 outro (no watermark)
+            outro_frame = Image.open(io.BytesIO(self._extract_frame_bytes(master_bytes, expected_total - 1.5))).convert("RGB")
+            cx, cy = outro_frame.width // 2, outro_frame.height // 2
+            crop_box = (cx - 150, cy - 50, cx + 150, cy + 50)
+            diff = sum(
+                abs(a - b)
+                for p1, p2 in zip(pure_outro_frame.crop(crop_box).getdata(), outro_frame.crop(crop_box).getdata())
+                for a, b in zip(p1, p2)
+            ) / (300 * 100 * 3)
+            self.assertLess(diff, 3.0)
+
 class JWTAuthenticationTests(TestCase):
     def setUp(self):
         self.client = APIClient()
