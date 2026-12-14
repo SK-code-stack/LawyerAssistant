@@ -658,17 +658,60 @@ class MetaService:
             return int(total_val['value'])
         return None
 
+    PERMISSION_ERROR_CODES = {10, 200, 190, 3}
+
+    @classmethod
+    def _is_permission_error(cls, err_info: dict | None) -> bool:
+        if not err_info:
+            return False
+        return err_info.get('code') in cls.PERMISSION_ERROR_CODES or err_info.get('status') in (401, 403)
+
+    @staticmethod
+    def _build_structured_error(job_code: str, platform: str, err_info: dict, default_needs: str) -> dict:
+        code = err_info.get('code')
+        kind = 'token' if code == 190 else ('permission' if code in (10, 200, 3) or err_info.get('status') in (401, 403) else 'api')
+        needs = 'valid Meta access token' if code == 190 else default_needs
+        return {
+            'job_id': job_code,
+            'platform': platform,
+            'code': code,
+            'kind': kind,
+            'needs': needs,
+            'message': err_info.get('message') or 'Meta Graph API error',
+        }
+
+    @staticmethod
+    def _derive_page_post_id_from_permalink(page_id: str, permalink_url: str) -> str | None:
+        """Best-effort extraction of {page_id}_{post_id} from a Facebook permalink_url."""
+        if not page_id or not permalink_url:
+            return None
+        import re
+        m = re.search(r'(?:story_fbid=|/posts/|/videos/|/reel/)(\d+)', permalink_url)
+        if m:
+            return f"{page_id}_{m.group(1)}"
+        return None
+
     @classmethod
     def sync_job_engagement(cls, job: SocialJob, debug: bool = False) -> dict:
         """
-        Fetches latest likes/reactions, comments, shares, and reach/views
+        Fetches latest likes/reactions, comments, shares, views, and reach
         from Meta Graph API for a published job and persists them on SocialJob.
         Never overwrites existing DB metrics with 0 when a Graph API call fails.
-        Returns {"updated": bool, "errors": [...], ...}.
+        Stops immediately on permission/token errors (codes 10, 200, 190, 3).
         """
         page_id, page_token, _ = cls._get_credentials()
         if not page_token:
-            return {'updated': False, 'errors': [{'platform': 'meta', 'message': 'Meta access token is not configured.'}]}
+            return {
+                'updated': False,
+                'errors': [{
+                    'job_id': job.job_code,
+                    'platform': 'meta',
+                    'code': 190,
+                    'kind': 'token',
+                    'needs': 'META_PAGE_ACCESS_TOKEN',
+                    'message': 'Meta access token is not configured.',
+                }],
+            }
 
         logs = job.publishing_logs.filter(status='success').exclude(meta_post_id__isnull=True)
         if not logs.exists():
@@ -708,116 +751,191 @@ class MetaService:
 
             if log.platform == 'facebook':
                 token = cls._resolve_page_access_token(page_id, page_token) if page_id else page_token
-                video_id = None
-                page_post_id = post_id if '_' in post_id else None
+                is_page_post_node = '_' in post_id
+                fb_perm_stopped = False
 
-                # a) Resolve Page Post ID when meta_post_id is a Video/Reel ID
-                if not page_post_id:
-                    video_id = post_id
-                    v_params = {'fields': 'post_id,permalink_url'}
-                    v_ok, v_data, v_err = cls._graph_get(video_id, v_params, token, job_id=job.job_code)
-                    record_call('facebook', 'resolve_video_post_id', video_id, v_params, v_ok, v_data, v_err)
-                    if v_ok:
-                        resolved_pid = str(v_data.get('post_id') or '').strip()
-                        if resolved_pid:
-                            page_post_id = resolved_pid if '_' in resolved_pid else (f"{page_id}_{resolved_pid}" if page_id else resolved_pid)
-                    elif v_err:
-                        errors.append({'job_id': job.job_code, 'platform': 'facebook', 'message': v_err['message']})
+                if is_page_post_node:
+                    # Page Post node ({page_id}_{post_id}): ONLY reactions/comments/shares & /{id}/insights
+                    page_post_id = post_id
 
-                target_id = page_post_id or post_id
+                    # Likes (reactions.summary(total_count), fallback likes.summary(total_count))
+                    r_params = {'fields': 'reactions.summary(total_count)'}
+                    r_ok, r_data, r_err = cls._graph_get(page_post_id, r_params, token, job_id=job.job_code)
+                    record_call('facebook', 'reactions', page_post_id, r_params, r_ok, r_data, r_err)
+                    if cls._is_permission_error(r_err):
+                        errors.append(cls._build_structured_error(job.job_code, 'facebook', r_err, 'pages_read_engagement'))
+                        continue
 
-                # b) Likes (prefer reactions.summary(total_count), fallback to likes.summary(total_count))
-                r_params = {'fields': 'reactions.summary(total_count)'}
-                r_ok, r_data, r_err = cls._graph_get(target_id, r_params, token, job_id=job.job_code)
-                record_call('facebook', 'reactions', target_id, r_params, r_ok, r_data, r_err)
-                reactions_count = (r_data.get('reactions') or {}).get('summary', {}).get('total_count') if r_ok else None
-                if reactions_count is not None:
-                    total_likes += int(reactions_count)
-                    has_likes = True
-                else:
-                    l_params = {'fields': 'likes.summary(total_count)'}
-                    l_ok, l_data, l_err = cls._graph_get(target_id, l_params, token, job_id=job.job_code)
-                    record_call('facebook', 'likes_fallback', target_id, l_params, l_ok, l_data, l_err)
-                    likes_count = (l_data.get('likes') or {}).get('summary', {}).get('total_count') if l_ok else None
-                    if likes_count is not None:
-                        total_likes += int(likes_count)
+                    reactions_count = (r_data.get('reactions') or {}).get('summary', {}).get('total_count') if r_ok else None
+                    if reactions_count is not None:
+                        total_likes += int(reactions_count)
                         has_likes = True
                     else:
-                        err_to_add = l_err or r_err
-                        if err_to_add:
-                            errors.append({'job_id': job.job_code, 'platform': 'facebook', 'message': err_to_add['message']})
+                        l_params = {'fields': 'likes.summary(total_count)'}
+                        l_ok, l_data, l_err = cls._graph_get(page_post_id, l_params, token, job_id=job.job_code)
+                        record_call('facebook', 'likes_fallback', page_post_id, l_params, l_ok, l_data, l_err)
+                        if cls._is_permission_error(l_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', l_err, 'pages_read_engagement'))
+                            continue
+                        likes_count = (l_data.get('likes') or {}).get('summary', {}).get('total_count') if l_ok else None
+                        if likes_count is not None:
+                            total_likes += int(likes_count)
+                            has_likes = True
 
-                # c) Comments
-                c_params = {'fields': 'comments.summary(total_count)'}
-                c_ok, c_data, c_err = cls._graph_get(target_id, c_params, token, job_id=job.job_code)
-                record_call('facebook', 'comments', target_id, c_params, c_ok, c_data, c_err)
-                if c_ok:
-                    comments_count = (c_data.get('comments') or {}).get('summary', {}).get('total_count')
-                    if comments_count is not None:
-                        total_comments += int(comments_count)
-                        has_comments = True
-                elif c_err:
-                    errors.append({'job_id': job.job_code, 'platform': 'facebook', 'message': c_err['message']})
+                    # Comments
+                    c_params = {'fields': 'comments.summary(total_count)'}
+                    c_ok, c_data, c_err = cls._graph_get(page_post_id, c_params, token, job_id=job.job_code)
+                    record_call('facebook', 'comments', page_post_id, c_params, c_ok, c_data, c_err)
+                    if cls._is_permission_error(c_err):
+                        errors.append(cls._build_structured_error(job.job_code, 'facebook', c_err, 'pages_read_engagement'))
+                        continue
+                    if c_ok:
+                        comments_count = (c_data.get('comments') or {}).get('summary', {}).get('total_count')
+                        if comments_count is not None:
+                            total_comments += int(comments_count)
+                            has_comments = True
 
-                # d) Shares (only on Page Post node; absent 'shares' field means 0, not an error)
-                if page_post_id:
+                    # Shares (absent 'shares' means 0, not an error)
                     s_params = {'fields': 'shares'}
-                    s_ok, s_data, s_err = cls._graph_get(page_post_id, s_params, token, job_id=job.job_code)
+                    s_ok, s_data, s_err = cls._graph_get(page_post_id, s_params, token, job_id=job.job_code, quiet_unsupported=True)
                     record_call('facebook', 'shares', page_post_id, s_params, s_ok, s_data, s_err)
+                    if cls._is_permission_error(s_err):
+                        errors.append(cls._build_structured_error(job.job_code, 'facebook', s_err, 'pages_read_engagement'))
+                        continue
                     if s_ok:
                         total_shares += int((s_data.get('shares') or {}).get('count') or 0)
                         has_shares = True
-                    elif s_err:
-                        errors.append({'job_id': job.job_code, 'platform': 'facebook', 'message': s_err['message']})
 
-                # e) Reach / Views (try one by one; first success wins)
-                fb_reach_found = False
-                insight_errors = []
-                if page_post_id:
-                    for metric_name in ('post_total_media_view_unique', 'post_impressions_unique', 'post_media_view'):
+                    # Views on Page Post node: post_media_view -> post_impressions
+                    for metric_name in ('post_media_view', 'post_impressions'):
                         i_path = f"{page_post_id}/insights"
                         i_params = {'metric': metric_name}
-                        i_ok, i_data, i_err = cls._graph_get(
-                            i_path, i_params, token, job_id=job.job_code, quiet_unsupported=True
-                        )
+                        i_ok, i_data, i_err = cls._graph_get(i_path, i_params, token, job_id=job.job_code, quiet_unsupported=True)
                         record_call('facebook', f'insights_{metric_name}', i_path, i_params, i_ok, i_data, i_err)
+                        if cls._is_permission_error(i_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', i_err, 'read_insights'))
+                            fb_perm_stopped = True
+                            break
+                        if i_ok:
+                            val = cls._extract_insight_value(i_data)
+                            if val is not None:
+                                total_views += val
+                                has_views = True
+                                break
+
+                    if fb_perm_stopped:
+                        continue
+
+                    # Reach on Page Post node: post_total_media_view_unique -> post_impressions_unique
+                    for metric_name in ('post_total_media_view_unique', 'post_impressions_unique'):
+                        i_path = f"{page_post_id}/insights"
+                        i_params = {'metric': metric_name}
+                        i_ok, i_data, i_err = cls._graph_get(i_path, i_params, token, job_id=job.job_code, quiet_unsupported=True)
+                        record_call('facebook', f'insights_{metric_name}', i_path, i_params, i_ok, i_data, i_err)
+                        if cls._is_permission_error(i_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', i_err, 'read_insights'))
+                            fb_perm_stopped = True
+                            break
                         if i_ok:
                             val = cls._extract_insight_value(i_data)
                             if val is not None:
                                 total_reach += val
                                 has_reach = True
-                                fb_reach_found = True
                                 break
-                        elif i_err:
-                            insight_errors.append(i_err)
 
-                if not fb_reach_found and (video_id or job.media_type == 'video' or job.format in ('reel', 'both')):
-                    vid_target = video_id or post_id
-                    for metric_name in ('total_video_impressions_unique', 'total_video_views'):
-                        vi_path = f"{vid_target}/video_insights"
+                else:
+                    # Video/Reel node (no '_'): NEVER request fields=post_id
+                    video_id = post_id
+                    v_params = {'fields': 'likes.summary(true),comments.summary(true),views,permalink_url'}
+                    v_ok, v_data, v_err = cls._graph_get(video_id, v_params, token, job_id=job.job_code)
+                    record_call('facebook', 'video_fields', video_id, v_params, v_ok, v_data, v_err)
+                    if cls._is_permission_error(v_err):
+                        errors.append(cls._build_structured_error(job.job_code, 'facebook', v_err, 'pages_read_engagement'))
+                        continue
+
+                    video_plain_views = None
+                    derived_page_post_id = None
+                    if v_ok:
+                        v_likes = (v_data.get('likes') or {}).get('summary', {}).get('total_count')
+                        if v_likes is not None:
+                            total_likes += int(v_likes)
+                            has_likes = True
+                        v_comments = (v_data.get('comments') or {}).get('summary', {}).get('total_count')
+                        if v_comments is not None:
+                            total_comments += int(v_comments)
+                            has_comments = True
+                        if isinstance(v_data.get('views'), (int, float)):
+                            video_plain_views = int(v_data['views'])
+                        derived_page_post_id = cls._derive_page_post_id_from_permalink(
+                            page_id, str(v_data.get('permalink_url') or '')
+                        )
+
+                    # Optional shares via derived page_post_id (failure must not break anything)
+                    if derived_page_post_id:
+                        s_params = {'fields': 'shares'}
+                        s_ok, s_data, s_err = cls._graph_get(
+                            derived_page_post_id, s_params, token, job_id=job.job_code, quiet_unsupported=True
+                        )
+                        record_call('facebook', 'shares_derived', derived_page_post_id, s_params, s_ok, s_data, s_err)
+                        if cls._is_permission_error(s_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', s_err, 'pages_read_engagement'))
+                            continue
+                        if s_ok:
+                            total_shares += int((s_data.get('shares') or {}).get('count') or 0)
+                            has_shares = True
+
+                    # Views on Video node: video_insights (total_video_impressions -> total_video_views) -> plain views
+                    fb_video_views_found = False
+                    for metric_name in ('total_video_impressions', 'total_video_views'):
+                        vi_path = f"{video_id}/video_insights"
                         vi_params = {'metric': metric_name}
                         vi_ok, vi_data, vi_err = cls._graph_get(
                             vi_path, vi_params, token, job_id=job.job_code, quiet_unsupported=True
                         )
                         record_call('facebook', f'video_insights_{metric_name}', vi_path, vi_params, vi_ok, vi_data, vi_err)
+                        if cls._is_permission_error(vi_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', vi_err, 'read_insights'))
+                            fb_perm_stopped = True
+                            break
                         if vi_ok:
                             val = cls._extract_insight_value(vi_data)
                             if val is not None:
-                                total_reach += val
-                                has_reach = True
-                                fb_reach_found = True
+                                total_views += val
+                                has_views = True
+                                fb_video_views_found = True
                                 break
-                        elif vi_err:
-                            insight_errors.append(vi_err)
 
-                if not fb_reach_found and insight_errors:
-                    errors.append({'job_id': job.job_code, 'platform': 'facebook', 'message': insight_errors[-1]['message']})
+                    if not fb_video_views_found and video_plain_views is not None:
+                        total_views += video_plain_views
+                        has_views = True
+
+                    if fb_perm_stopped:
+                        continue
+
+                    # Reach on Video node: video_insights total_video_impressions_unique
+                    vi_path = f"{video_id}/video_insights"
+                    vi_params = {'metric': 'total_video_impressions_unique'}
+                    vi_ok, vi_data, vi_err = cls._graph_get(
+                        vi_path, vi_params, token, job_id=job.job_code, quiet_unsupported=True
+                    )
+                    record_call('facebook', 'video_insights_total_video_impressions_unique', vi_path, vi_params, vi_ok, vi_data, vi_err)
+                    if cls._is_permission_error(vi_err):
+                        errors.append(cls._build_structured_error(job.job_code, 'facebook', vi_err, 'read_insights'))
+                        continue
+                    if vi_ok:
+                        val = cls._extract_insight_value(vi_data)
+                        if val is not None:
+                            total_reach += val
+                            has_reach = True
 
             elif log.platform == 'instagram':
                 # a) Basic media fields
                 ig_params = {'fields': 'like_count,comments_count,media_type,media_product_type,permalink'}
                 ig_ok, ig_data, ig_err = cls._graph_get(post_id, ig_params, page_token, job_id=job.job_code)
                 record_call('instagram', 'media_fields', post_id, ig_params, ig_ok, ig_data, ig_err)
+                if cls._is_permission_error(ig_err):
+                    errors.append(cls._build_structured_error(job.job_code, 'instagram', ig_err, 'instagram_basic'))
+                    continue
                 if ig_ok:
                     if ig_data.get('like_count') is not None:
                         total_likes += int(ig_data['like_count'])
@@ -825,10 +943,8 @@ class MetaService:
                     if ig_data.get('comments_count') is not None:
                         total_comments += int(ig_data['comments_count'])
                         has_comments = True
-                elif ig_err:
-                    errors.append({'job_id': job.job_code, 'platform': 'instagram', 'message': ig_err['message']})
 
-                # b) Insights: each metric in its own request (no deprecated plays/impressions)
+                # b) Insights: each metric in its own request; stop immediately on permission/token error
                 for metric_name in ('reach', 'views', 'shares', 'saved', 'total_interactions'):
                     ins_path = f"{post_id}/insights"
                     ins_params = {'metric': metric_name}
@@ -836,6 +952,11 @@ class MetaService:
                         ins_path, ins_params, page_token, job_id=job.job_code, quiet_unsupported=True
                     )
                     record_call('instagram', f'insights_{metric_name}', ins_path, ins_params, ins_ok, ins_data, ins_err)
+                    if cls._is_permission_error(ins_err):
+                        errors.append(
+                            cls._build_structured_error(job.job_code, 'instagram', ins_err, 'instagram_manage_insights')
+                        )
+                        break
                     if ins_ok:
                         val = cls._extract_insight_value(ins_data)
                         if val is not None:
@@ -848,15 +969,6 @@ class MetaService:
                             elif metric_name == 'shares':
                                 total_shares += val
                                 has_shares = True
-                    elif ins_err:
-                        msg_lower = str(ins_err.get('message') or '').lower()
-                        is_unsupported = (
-                            ins_err.get('code') == 100
-                            or 'unsupported' in msg_lower
-                            or 'valid insights metric' in msg_lower
-                        )
-                        if not is_unsupported:
-                            errors.append({'job_id': job.job_code, 'platform': 'instagram', 'message': ins_err['message']})
 
         update_fields: list[str] = []
         if has_likes:
@@ -881,7 +993,30 @@ class MetaService:
             update_fields.append('updated_at')
             job.save(update_fields=update_fields)
 
-        result = {'updated': updated, 'errors': errors}
+        if has_views or has_reach:
+            insights_status = 'ok'
+            insights_needs = ''
+        else:
+            perm_needs = sorted({
+                e['needs'] for e in errors
+                if e.get('kind') in ('permission', 'token') and e.get('needs')
+            })
+            if perm_needs:
+                insights_status = 'permission_missing'
+                insights_needs = ', '.join(perm_needs)
+            elif errors:
+                insights_status = 'error'
+                insights_needs = ''
+            else:
+                insights_status = 'ok'
+                insights_needs = ''
+
+        result = {
+            'updated': updated,
+            'errors': errors,
+            'insights_status': insights_status,
+            'needs': insights_needs,
+        }
         if debug:
             result['raw'] = raw_debug
             result['resolved_metrics'] = {

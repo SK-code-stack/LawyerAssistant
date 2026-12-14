@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { HistoryRecord, HistorySyncError, HistoryTotals, PlatformChoice } from '../types';
 import {
@@ -72,6 +72,7 @@ interface HistoryDrawerProps {
   syncedAt?: string;
   isRefreshing?: boolean;
   onRefresh?: () => Promise<void> | void;
+  onSilentRefresh?: () => Promise<void> | void;
   onSelectRecord?: (record: HistoryRecord) => void;
   onRerunTopic?: (topic: string) => void;
   onDeleteRecord?: (recordId: string) => Promise<void> | void;
@@ -86,6 +87,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   syncedAt,
   isRefreshing = false,
   onRefresh,
+  onSilentRefresh,
   onSelectRecord,
   onRerunTopic,
   onDeleteRecord,
@@ -95,6 +97,31 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [showSyncErrors, setShowSyncErrors] = useState(false);
+  const [showErrorDetails, setShowErrorDetails] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !onSilentRefresh) return;
+    const timer = window.setInterval(() => {
+      onSilentRefresh();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, onSilentRefresh]);
+
+  const formatSyncErrorSummary = (err: HistorySyncError): string => {
+    const plat =
+      err.platform === 'instagram'
+        ? 'Instagram'
+        : err.platform === 'facebook'
+        ? 'Facebook'
+        : 'Meta';
+    if (err.kind === 'token' || err.code === 190) {
+      return `${plat} token expired or invalid`;
+    }
+    if (err.kind === 'permission' || err.code === 10 || err.code === 200 || err.code === 3) {
+      return `${plat} insights: permission missing (${err.needs || 'insights permission'})`;
+    }
+    return `${plat} sync error${err.code ? ` (#${err.code})` : ''}`;
+  };
 
   const handleDownloadMedia = async (item: HistoryRecord) => {
     if (!item.mediaUrl) return;
@@ -146,10 +173,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const totalComments = serverBucket
     ? serverBucket.comments
     : filteredRecords.reduce((sum, r) => sum + (r.comments || 0), 0);
-  const totalReachNum = serverBucket
+  const totalViewsNum = serverBucket
     ? serverBucket.reach
-    : filteredRecords.reduce((sum, r) => sum + (parseMetricNumber(r.reach) || parseMetricNumber(r.views)), 0);
-  const totalReachDisplay = formatCompactNumber(totalReachNum);
+    : filteredRecords.reduce((sum, r) => sum + parseMetricNumber(r.views), 0);
+  const publishedFiltered = filteredRecords.filter((r) => r.status === 'Published');
+  const allPermissionMissing =
+    publishedFiltered.length > 0 &&
+    publishedFiltered.every((r) => r.insights_status === 'permission_missing');
+  const topMissingNeeds =
+    publishedFiltered.find((r) => r.needs)?.needs ||
+    (filterPlatform === 'instagram' ? 'instagram_manage_insights' : 'read_insights');
+  const topMissingTooltip = `Needs ${topMissingNeeds} permission`;
+  const topViewsNA = allPermissionMissing && totalViewsNum === 0;
+  const topSharesNA = allPermissionMissing && totalShares === 0;
+  const totalViewsDisplay = topViewsNA ? 'N/A' : formatCompactNumber(totalViewsNum);
 
   const syncedTimeLabel = syncedAt
     ? (() => {
@@ -229,18 +266,38 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                 >
                   <span className="flex items-center space-x-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span>Some metrics could not be fetched from Meta ({syncErrors.length})</span>
+                    <span>
+                      Some metrics unavailable ({syncErrors.length}{' '}
+                      {syncErrors.length === 1 ? 'issue' : 'issues'})
+                    </span>
                   </span>
                   {showSyncErrors ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
                 {showSyncErrors && (
-                  <ul className="mt-1.5 space-y-1 text-[11px] text-amber-200/80 max-h-28 overflow-y-auto pl-5 list-disc">
-                    {syncErrors.map((err, idx) => (
-                      <li key={`${err.job_id}-${idx}`}>
-                        <span className="font-mono text-amber-300">{err.job_id}</span> ({err.platform}): {err.message}
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="mt-1.5 space-y-1.5">
+                    <ul className="space-y-1 text-[11px] text-amber-200/90 pl-5 list-disc">
+                      {syncErrors.map((err, idx) => (
+                        <li key={`${err.platform}-${err.code ?? 'x'}-${idx}`}>
+                          <span>{formatSyncErrorSummary(err)}</span>
+                          {showErrorDetails && (
+                            <div className="text-[10px] text-amber-200/70 font-mono mt-0.5 break-words">
+                              {err.message}
+                              {err.job_codes && err.job_codes.length > 0
+                                ? ` [${err.job_codes.join(', ')}${(err.count || 0) > err.job_codes.length ? ', ...' : ''}]`
+                                : ''}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      onClick={() => setShowErrorDetails((prev) => !prev)}
+                      className="text-[10px] text-amber-300 underline hover:text-amber-100 ml-5"
+                    >
+                      {showErrorDetails ? 'Hide details' : 'Details'}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -265,11 +322,14 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                 </span>
               </button>
               <div className="grid grid-cols-4 gap-2 text-center">
-                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalReachDisplay}</div>
+                <div
+                  className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]"
+                  title={topViewsNA ? topMissingTooltip : undefined}
+                >
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{totalViewsDisplay}</div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Eye className="w-2.5 h-2.5 text-[#3FB68B]" />
-                    <span>Reach</span>
+                    <span>Views</span>
                   </div>
                 </div>
                 <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
@@ -279,8 +339,13 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                     <span>Likes</span>
                   </div>
                 </div>
-                <div className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]">
-                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">{formatCompactNumber(totalShares)}</div>
+                <div
+                  className="bg-[#0A1020] p-2 rounded-lg border border-white/[0.04]"
+                  title={topSharesNA ? topMissingTooltip : undefined}
+                >
+                  <div className="text-xs sm:text-sm font-bold text-[#F3EEE3]">
+                    {topSharesNA ? 'N/A' : formatCompactNumber(totalShares)}
+                  </div>
                   <div className="text-[10px] text-[#9AA4B8] flex items-center justify-center space-x-1">
                     <Share2 className="w-2.5 h-2.5 text-[#C8A24A]" />
                     <span>Shares</span>
@@ -466,8 +531,18 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       </div>
                     )}
 
-                    {/* Engagement / Likes / Shares / Comments Cards */}
-                    {item.status === 'Published' && (
+                    {/* Engagement / Likes / Shares / Comments / Views Cards */}
+                    {item.status === 'Published' && (() => {
+                      const itemPermMissing = item.insights_status === 'permission_missing';
+                      const itemNeeds =
+                        item.needs ||
+                        (item.platform === 'instagram' ? 'instagram_manage_insights' : 'read_insights');
+                      const itemTooltip = `Needs ${itemNeeds} permission`;
+                      const itemViewsNum = parseMetricNumber(item.views);
+                      const itemSharesNum = item.shares || 0;
+                      const showViewsNA = itemPermMissing && itemViewsNum === 0;
+                      const showSharesNA = itemPermMissing && itemSharesNum === 0;
+                      return (
                       <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-white/[0.06] text-center text-[11px]">
                         <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
                           <div className="font-bold text-rose-400 flex items-center justify-center space-x-1">
@@ -477,10 +552,13 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           <div className="text-[9px] text-[#9AA4B8]">Likes</div>
                         </div>
 
-                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                        <div
+                          className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]"
+                          title={showSharesNA ? itemTooltip : undefined}
+                        >
                           <div className="font-bold text-[#C8A24A] flex items-center justify-center space-x-1">
                             <Share2 className="w-3 h-3" />
-                            <span>{formatCompactNumber(item.shares || 0)}</span>
+                            <span>{showSharesNA ? 'N/A' : formatCompactNumber(itemSharesNum)}</span>
                           </div>
                           <div className="text-[9px] text-[#9AA4B8]">Shares</div>
                         </div>
@@ -493,15 +571,19 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           <div className="text-[9px] text-[#9AA4B8]">Comments</div>
                         </div>
 
-                        <div className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]">
+                        <div
+                          className="bg-[#0A1020]/80 p-1.5 rounded border border-white/[0.03]"
+                          title={showViewsNA ? itemTooltip : undefined}
+                        >
                           <div className="font-bold text-[#3FB68B] flex items-center justify-center space-x-1">
                             <Eye className="w-3 h-3" />
-                            <span>{formatCompactNumber(parseMetricNumber(item.reach) || parseMetricNumber(item.views))}</span>
+                            <span>{showViewsNA ? 'N/A' : formatCompactNumber(itemViewsNum)}</span>
                           </div>
-                          <div className="text-[9px] text-[#9AA4B8]">Reach</div>
+                          <div className="text-[9px] text-[#9AA4B8]">Views</div>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Action buttons */}
                     <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px]">

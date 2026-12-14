@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   OrbState,
@@ -71,9 +71,14 @@ export function App() {
   const [historySyncedAt, setHistorySyncedAt] = useState<string | undefined>(undefined);
   const [isHistoryRefreshing, setIsHistoryRefreshing] = useState<boolean>(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const isHistoryFetchingRef = useRef<boolean>(false);
 
-  const refreshHistory = useCallback(async (forceSync = false) => {
-    setIsHistoryRefreshing(true);
+  const refreshHistory = useCallback(async (forceSync = false, silent = false) => {
+    if (isHistoryFetchingRef.current) return;
+    isHistoryFetchingRef.current = true;
+    if (!silent) {
+      setIsHistoryRefreshing(true);
+    }
     try {
       const res = await api.fetchHistory(forceSync);
       setHistoryList(res.records);
@@ -85,7 +90,10 @@ export function App() {
     } catch (err) {
       console.warn('History refresh warning:', err);
     } finally {
-      setIsHistoryRefreshing(false);
+      isHistoryFetchingRef.current = false;
+      if (!silent) {
+        setIsHistoryRefreshing(false);
+      }
     }
   }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -791,7 +799,8 @@ export function App() {
         syncErrors={historySyncErrors}
         syncedAt={historySyncedAt}
         isRefreshing={isHistoryRefreshing}
-        onRefresh={() => refreshHistory(true)}
+        onRefresh={() => refreshHistory(true, false)}
+        onSilentRefresh={() => refreshHistory(true, true)}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
         onDeleteRecord={async (recordId) => {

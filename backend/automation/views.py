@@ -579,6 +579,7 @@ class HistoryListView(APIView):
         should_sync_meta = force_sync or (latest_pub is not None and latest_pub.updated_at <= sync_cutoff)
 
         sync_errors: list[dict] = []
+        insights_status_map: dict[str, dict] = {}
 
         # Finalize any in-flight Instagram Reel containers
         for pending_ig_job in SocialJob.objects.filter(status='processing', ig_container_id__isnull=False).exclude(ig_container_id='')[:3]:
@@ -627,20 +628,55 @@ class HistoryListView(APIView):
                             break
                         try:
                             res = fut.result(timeout=remaining)
-                            if isinstance(res, dict) and res.get('errors'):
-                                for err in res['errors']:
-                                    sync_errors.append({
-                                        'job_id': err.get('job_id', pj.job_code),
-                                        'platform': err.get('platform', pj.platform),
-                                        'message': str(err.get('message', 'Unknown Meta error'))[:180],
-                                    })
+                            if isinstance(res, dict):
+                                insights_status_map[pj.job_code] = {
+                                    'insights_status': res.get('insights_status', 'ok'),
+                                    'needs': res.get('needs', ''),
+                                }
+                                if res.get('errors'):
+                                    for err in res['errors']:
+                                        sync_errors.append({
+                                            'job_id': err.get('job_id', pj.job_code),
+                                            'platform': err.get('platform', pj.platform),
+                                            'code': err.get('code'),
+                                            'kind': err.get('kind', 'api'),
+                                            'needs': err.get('needs', ''),
+                                            'message': str(err.get('message', 'Unknown Meta error'))[:180],
+                                        })
                         except Exception as e:
                             logger.exception("Meta engagement sync failed for %s: %s", pj.job_code, e)
                             sync_errors.append({
                                 'job_id': pj.job_code,
                                 'platform': pj.platform,
+                                'code': None,
+                                'kind': 'exception',
+                                'needs': '',
                                 'message': str(e)[:180],
                             })
+
+        # Deduplicate sync_errors by (platform, code, kind), max 5 entries
+        grouped_errors: dict[tuple, dict] = {}
+        for err in sync_errors:
+            key = (err.get('platform', 'meta'), err.get('code'), err.get('kind', 'api'))
+            if key not in grouped_errors:
+                grouped_errors[key] = {
+                    'platform': err.get('platform', 'meta'),
+                    'code': err.get('code'),
+                    'kind': err.get('kind', 'api'),
+                    'needs': err.get('needs', ''),
+                    'message': err.get('message', ''),
+                    'count': 0,
+                    'job_codes': [],
+                }
+            entry = grouped_errors[key]
+            entry['count'] += 1
+            jcode = err.get('job_id')
+            if jcode and jcode not in entry['job_codes'] and len(entry['job_codes']) < 3:
+                entry['job_codes'].append(jcode)
+            if not entry['needs'] and err.get('needs'):
+                entry['needs'] = err['needs']
+
+        deduped_sync_errors = list(grouped_errors.values())[:5]
 
         try:
             MetaService.cleanup_expired_published_reels(retention_days=3)
@@ -649,6 +685,11 @@ class HistoryListView(APIView):
 
         jobs = list(SocialJob.objects.exclude(status='draft').order_by('-created_at')[:50])
         serializer = HistoryRecordSerializer(jobs, many=True)
+        records_data = list(serializer.data)
+        for rec in records_data:
+            st = insights_status_map.get(rec.get('id'), {})
+            rec['insights_status'] = st.get('insights_status', 'ok')
+            rec['needs'] = st.get('needs', '')
 
         totals = {
             'all': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
@@ -659,7 +700,7 @@ class HistoryListView(APIView):
             likes_val = int(job.likes or 0)
             shares_val = int(job.shares or 0)
             comments_val = int(job.comments or 0)
-            reach_val = _parse_metric_number(job.reach) or _parse_metric_number(job.views)
+            views_val = _parse_metric_number(job.views)
 
             buckets = ['all']
             if job.platform in ('instagram', 'both'):
@@ -671,13 +712,13 @@ class HistoryListView(APIView):
                 totals[b]['likes'] += likes_val
                 totals[b]['shares'] += shares_val
                 totals[b]['comments'] += comments_val
-                totals[b]['reach'] += reach_val
+                totals[b]['reach'] += views_val
 
         return Response(
             {
-                'records': serializer.data,
+                'records': records_data,
                 'totals': totals,
-                'sync_errors': sync_errors,
+                'sync_errors': deduped_sync_errors,
                 'synced_at': timezone.now().isoformat(),
             },
             status=status.HTTP_200_OK,

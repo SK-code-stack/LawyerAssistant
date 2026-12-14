@@ -103,11 +103,18 @@ export interface HistoryRecord {
   mediaType?: 'image' | 'video' | 'none';
   mediaExpired?: boolean;
   mediaExpiresAt?: string | null;
+  insights_status?: 'ok' | 'permission_missing' | 'error';
+  needs?: string;
 }
 
 export interface HistorySyncError {
-  job_id: string;
+  job_id?: string;
   platform: string;
+  code?: number | null;
+  kind?: string;
+  needs?: string;
+  count?: number;
+  job_codes?: string[];
   message: string;
 }
 
