@@ -321,6 +321,70 @@ export const api = {
   },
 
   /**
+   * Fetches the currently active transparent PNG video watermark settings.
+   */
+  async getWatermark(): Promise<{
+    active_watermark_url: string;
+    has_custom_watermark: boolean;
+    default_preview_path: string;
+  } | null> {
+    try {
+      const resp = await fetch(`${BASE_URL}/api/settings/watermark/`);
+      if (resp.ok) {
+        return await resp.json();
+      }
+    } catch (err) {
+      console.warn('Fetch watermark notice:', err);
+    }
+    return null;
+  },
+
+  /**
+   * Uploads a reusable 9:16 transparent PNG watermark asset (stored persistently in Supabase).
+   */
+  async uploadWatermark(file: File): Promise<{
+    success: boolean;
+    active_watermark_url: string;
+    has_custom_watermark: boolean;
+    default_preview_path: string;
+  }> {
+    const formData = new FormData();
+    formData.append('image', file);
+
+    const resp = await fetch(`${BASE_URL}/api/settings/watermark/`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: formData,
+    });
+
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to upload watermark PNG.');
+    }
+    return data;
+  },
+
+  /**
+   * Resets the video watermark back to the bundled default 1080x1920 transparent PNG.
+   */
+  async resetWatermark(): Promise<{
+    success: boolean;
+    active_watermark_url: string;
+    has_custom_watermark: boolean;
+    default_preview_path: string;
+  }> {
+    const resp = await fetch(`${BASE_URL}/api/settings/watermark/`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
+    const data = await safeJson(resp);
+    if (!resp.ok) {
+      throw new Error(data.error || 'Failed to reset watermark.');
+    }
+    return data;
+  },
+
+  /**
    * Fetches current Meta Graph API credentials (token is masked).
    */
   async getMetaSettings(): Promise<{

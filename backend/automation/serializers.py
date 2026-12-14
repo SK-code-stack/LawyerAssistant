@@ -199,6 +199,7 @@ class QuotaConfigSerializer(serializers.ModelSerializer):
             'advocate_phone',
             'advocate_chambers',
             'active_outro_card_url',
+            'active_watermark_url',
             'outro_prompt',
         ]
 

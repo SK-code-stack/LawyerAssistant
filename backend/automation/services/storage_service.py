@@ -1,8 +1,11 @@
+import logging
 import os
 import uuid
 from pathlib import Path
 from django.conf import settings
 from supabase import create_client, Client
+
+logger = logging.getLogger(__name__)
 
 
 class StorageService:
@@ -21,36 +24,58 @@ class StorageService:
                     return None
         return cls._client
 
+    @staticmethod
+    def _is_vercel() -> bool:
+        return bool(os.getenv('VERCEL') or os.getenv('VERCEL_ENV'))
+
     @classmethod
-    def upload_file(cls, file_bytes: bytes, file_name: str, content_type: str = 'application/octet-stream') -> str:
+    def upload_file(
+        cls,
+        file_bytes: bytes,
+        file_name: str,
+        content_type: str = 'application/octet-stream',
+        preserve_path: bool = False,
+    ) -> str:
         """
         Uploads file to Supabase Storage bucket.
-        Falls back to Django local MEDIA_ROOT if Supabase credentials are not configured.
-        Returns the public URL of the uploaded asset.
+        When `preserve_path=True`, writes to `file_name` directly (upsert) so reusable
+        assets such as the advocate watermark do not create duplicate objects.
+        Falls back to Django local MEDIA_ROOT in local development when Supabase is
+        unconfigured or unavailable; on Vercel, raises RuntimeError instead of writing
+        to the read-only deployment filesystem.
         """
         bucket_name = getattr(settings, 'SUPABASE_BUCKET_NAME', 'lawyer-media')
         supabase = cls.get_supabase_client()
-
-        # Generate unique path
-        unique_name = f"{uuid.uuid4().hex[:8]}_{file_name}"
+        unique_name = file_name if preserve_path else f"{uuid.uuid4().hex[:8]}_{file_name}"
+        on_vercel = cls._is_vercel()
 
         if supabase:
+            logger.info("Supabase upload started: object=%s bucket=%s bytes=%d", unique_name, bucket_name, len(file_bytes))
             try:
-                # Ensure bucket exists or upload directly
-                res = supabase.storage.from_(bucket_name).upload(
+                file_options = {"content-type": content_type, "upsert": "true"}
+                if preserve_path:
+                    file_options["cacheControl"] = "0"
+                supabase.storage.from_(bucket_name).upload(
                     path=unique_name,
                     file=file_bytes,
-                    file_options={"content-type": content_type, "upsert": "true"}
+                    file_options=file_options
                 )
                 public_url = supabase.storage.from_(bucket_name).get_public_url(unique_name)
+                if not public_url:
+                    raise RuntimeError("Supabase returned an empty public URL.")
+                logger.info("Supabase upload completed: object=%s", unique_name)
                 return public_url
             except Exception as e:
-                print(f"Supabase upload failed, falling back to local storage: {e}")
+                logger.error("Supabase upload failed for %s: %s", unique_name, e)
+                if on_vercel:
+                    raise RuntimeError(f"Supabase upload failed: {e}") from e
+        elif on_vercel:
+            raise RuntimeError("Supabase Storage is not configured in Vercel environment.")
 
-        # Local fallback to MEDIA_ROOT
+        # Local fallback to MEDIA_ROOT (local development only)
         media_root = Path(settings.MEDIA_ROOT)
-        media_root.mkdir(parents=True, exist_ok=True)
         dest_path = media_root / unique_name
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
         with open(dest_path, 'wb') as f:
             f.write(file_bytes)
 

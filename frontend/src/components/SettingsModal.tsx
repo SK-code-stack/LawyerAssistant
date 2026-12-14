@@ -10,6 +10,7 @@ import {
   KeyRound,
   Eye,
   EyeOff,
+  Stamp,
 } from 'lucide-react';
 import { api } from '../services/api';
 
@@ -18,16 +19,24 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = 'outro' | 'meta';
+type SettingsTab = 'outro' | 'watermark' | 'meta';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wmFileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>('outro');
 
   // Outro Card State
   const [activeCardUrl, setActiveCardUrl] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
+
+  // Watermark PNG State
+  const [activeWatermarkUrl, setActiveWatermarkUrl] = useState<string>('');
+  const [defaultWatermarkPath, setDefaultWatermarkPath] = useState<string>('/api/settings/watermark/?asset=default');
+  const [hasCustomWatermark, setHasCustomWatermark] = useState<boolean>(false);
+  const [selectedWmFile, setSelectedWmFile] = useState<File | null>(null);
+  const [wmPreviewUrl, setWmPreviewUrl] = useState<string>('');
 
   // Meta Credentials State
   const [metaPageId, setMetaPageId] = useState<string>('');
@@ -46,14 +55,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setStatusMsg(null);
     setSelectedFile(null);
     setPreviewUrl('');
+    setSelectedWmFile(null);
+    setWmPreviewUrl('');
     setMetaToken('');
     setShowToken(false);
     setIsLoading(true);
 
-    Promise.all([api.getOutroCard(), api.getMetaSettings()])
-      .then(([outroData, metaData]) => {
+    Promise.all([api.getOutroCard(), api.getWatermark(), api.getMetaSettings()])
+      .then(([outroData, wmData, metaData]) => {
         if (outroData?.active_outro_card_url) {
           setActiveCardUrl(outroData.active_outro_card_url);
+        }
+        if (wmData) {
+          setActiveWatermarkUrl(wmData.active_watermark_url || '');
+          setHasCustomWatermark(Boolean(wmData.has_custom_watermark));
+          if (wmData.default_preview_path) {
+            setDefaultWatermarkPath(wmData.default_preview_path);
+          }
         }
         if (metaData) {
           setMetaPageId(metaData.meta_page_id || '');
@@ -70,8 +88,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
       }
+      if (wmPreviewUrl) {
+        URL.revokeObjectURL(wmPreviewUrl);
+      }
     };
-  }, [previewUrl]);
+  }, [previewUrl, wmPreviewUrl]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -135,6 +156,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     }
   };
 
+  const handleWatermarkFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.type !== 'image/png' && !file.name.toLowerCase().endsWith('.png')) {
+      setStatusMsg({ type: 'error', text: 'Watermark must be a transparent PNG (.png) file.' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStatusMsg({ type: 'error', text: 'Watermark PNG must be under 5 MB.' });
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const ratio = img.width / (img.height || 1);
+      if (Math.abs(ratio - 9 / 16) > 0.03) {
+        URL.revokeObjectURL(objectUrl);
+        setSelectedWmFile(null);
+        setStatusMsg({
+          type: 'error',
+          text: `Watermark must have a 9:16 portrait aspect ratio (recommended 1080×1920, got ${img.width}×${img.height}).`,
+        });
+        return;
+      }
+      if (wmPreviewUrl) URL.revokeObjectURL(wmPreviewUrl);
+      setSelectedWmFile(file);
+      setWmPreviewUrl(objectUrl);
+      setStatusMsg(null);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setStatusMsg({ type: 'error', text: 'Could not read PNG file. Please select a valid PNG.' });
+    };
+    img.src = objectUrl;
+  };
+
+  const handleSaveWatermark = async () => {
+    if (!selectedWmFile) return;
+    setIsSaving(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.uploadWatermark(selectedWmFile);
+      setActiveWatermarkUrl(res.active_watermark_url || '');
+      setHasCustomWatermark(Boolean(res.has_custom_watermark));
+      setSelectedWmFile(null);
+      if (wmPreviewUrl) URL.revokeObjectURL(wmPreviewUrl);
+      setWmPreviewUrl('');
+      setStatusMsg({
+        type: 'success',
+        text: 'Transparent PNG watermark saved. All generated Reels will reuse this asset automatically.',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to upload watermark PNG.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleResetWatermark = async () => {
+    setIsSaving(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.resetWatermark();
+      setActiveWatermarkUrl(res.active_watermark_url || '');
+      setHasCustomWatermark(Boolean(res.has_custom_watermark));
+      setSelectedWmFile(null);
+      if (wmPreviewUrl) URL.revokeObjectURL(wmPreviewUrl);
+      setWmPreviewUrl('');
+      setStatusMsg({
+        type: 'success',
+        text: 'Reset to default 1080×1920 transparent PNG watermark (Rana Shujaa Farooq).',
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Failed to reset watermark.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSaveMeta = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -169,6 +277,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
       ? `${import.meta.env.VITE_BACKEND_URL}${activeCardUrl}`
       : activeCardUrl;
   const displayedImage = previewUrl || resolvedActiveUrl;
+
+  const rawWmUrl = activeWatermarkUrl || defaultWatermarkPath;
+  const resolvedWatermarkUrl =
+    rawWmUrl && rawWmUrl.startsWith('/') && import.meta.env.VITE_BACKEND_URL
+      ? `${import.meta.env.VITE_BACKEND_URL}${rawWmUrl}`
+      : rawWmUrl;
+  const displayedWatermark = wmPreviewUrl || resolvedWatermarkUrl;
 
   return (
     <AnimatePresence>
@@ -226,14 +341,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     setActiveTab('outro');
                     setStatusMsg(null);
                   }}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                  className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
                     activeTab === 'outro'
                       ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
                       : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
                   }`}
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Video Outro Card (3s)</span>
+                  <span>Outro Card (3s)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('watermark');
+                    setStatusMsg(null);
+                  }}
+                  className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                    activeTab === 'watermark'
+                      ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
+                      : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
+                  }`}
+                >
+                  <Stamp className="w-3.5 h-3.5" />
+                  <span>Watermark PNG</span>
                 </button>
                 <button
                   type="button"
@@ -241,14 +371,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                     setActiveTab('meta');
                     setStatusMsg(null);
                   }}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
+                  className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center space-x-1.5 ${
                     activeTab === 'meta'
                       ? 'border-[#C8A24A] text-[#C8A24A] bg-[#111A2E]'
                       : 'border-transparent text-[#9AA4B8] hover:text-[#F3EEE3]'
                   }`}
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  <span>Meta API (FB & IG)</span>
+                  <span>Meta API</span>
                 </button>
               </div>
 
@@ -346,6 +476,116 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                         className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
                       >
                         {isSaving ? 'Uploading...' : 'Save & Use on All Videos'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : activeTab === 'watermark' ? (
+                <>
+                  <div className="p-3.5 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                    <div className="bg-[#0A1020] border border-[#C8A24A]/25 rounded-xl p-3 text-xs text-[#9AA4B8] space-y-1">
+                      <div className="font-semibold text-[#DFBE6E]">Reusable Transparent PNG Watermark</div>
+                      <div>1080 × 1920 px · 9:16 Portrait · Transparent PNG (under 5 MB) · Applied only to AI video content (never the 3s outro)</div>
+                    </div>
+
+                    <div className="flex flex-col items-center">
+                      <div
+                        className="w-40 aspect-[9/16] rounded-xl border border-white/[0.1] overflow-hidden flex items-center justify-center relative"
+                        style={{
+                          backgroundColor: '#0A1020',
+                          backgroundImage:
+                            'linear-gradient(45deg, #121c33 25%, transparent 25%), linear-gradient(-45deg, #121c33 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #121c33 75%), linear-gradient(-45deg, transparent 75%, #121c33 75%)',
+                          backgroundSize: '16px 16px',
+                          backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0',
+                        }}
+                      >
+                        {isLoading ? (
+                          <span className="text-xs text-[#9AA4B8]">Loading...</span>
+                        ) : displayedWatermark ? (
+                          <img
+                            src={displayedWatermark}
+                            alt="Transparent PNG Video Watermark"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <div className="text-center p-3 text-[#9AA4B8]">
+                            <Stamp className="w-7 h-7 mx-auto mb-1.5 text-[#C8A24A]/60" />
+                            <span className="text-[11px] block">Default PNG Watermark</span>
+                          </div>
+                        )}
+                        {wmPreviewUrl ? (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#C8A24A] text-[#0A1020] text-[10px] font-bold">
+                            New Preview
+                          </span>
+                        ) : hasCustomWatermark ? (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#3FB68B] text-[#0A1020] text-[10px] font-bold">
+                            Custom Active
+                          </span>
+                        ) : (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#16223A] border border-[#C8A24A]/40 text-[#DFBE6E] text-[10px] font-bold">
+                            Default PNG
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      ref={wmFileInputRef}
+                      type="file"
+                      accept="image/png"
+                      onChange={handleWatermarkFileChange}
+                      className="hidden"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => wmFileInputRef.current?.click()}
+                      className="w-full py-3 px-4 rounded-xl border border-dashed border-[#C8A24A]/50 bg-[#0A1020] hover:bg-[#16223A] text-sm font-medium text-[#F3EEE3] flex items-center justify-center space-x-2 transition-colors"
+                    >
+                      <Upload className="w-4 h-4 text-[#C8A24A]" />
+                      <span>{selectedWmFile ? selectedWmFile.name : 'Upload / Replace Transparent PNG'}</span>
+                    </button>
+
+                    {statusMsg && (
+                      <div
+                        className={`p-3 rounded-xl text-xs flex items-start space-x-2 border ${
+                          statusMsg.type === 'success'
+                            ? 'bg-[#3FB68B]/10 border-[#3FB68B]/30 text-[#3FB68B]'
+                            : 'bg-red-500/10 border-red-500/30 text-red-400'
+                        }`}
+                      >
+                        {statusMsg.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+                        <span>{statusMsg.text}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#0D1526] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetWatermark}
+                      disabled={isSaving}
+                      className="px-3 py-2 rounded-xl border border-white/10 text-xs text-[#9AA4B8] hover:text-[#F3EEE3] hover:bg-white/5 flex items-center space-x-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Default</span>
+                    </button>
+
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 rounded-xl border border-white/10 text-xs font-medium text-[#9AA4B8] hover:text-[#F3EEE3]"
+                      >
+                        Close
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveWatermark}
+                        disabled={!selectedWmFile || isSaving}
+                        className="px-4 py-2 rounded-xl bg-[#C8A24A] hover:bg-[#DFBE6E] text-[#0A1020] text-xs font-semibold shadow-[0_0_15px_rgba(200,162,74,0.3)] transition-all disabled:opacity-40"
+                      >
+                        {isSaving ? 'Uploading...' : 'Save Watermark PNG'}
                       </button>
                     </div>
                   </div>

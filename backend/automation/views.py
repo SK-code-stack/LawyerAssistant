@@ -1,4 +1,6 @@
+import logging
 import os
+import time
 import uuid
 from rest_framework import status
 from rest_framework.views import APIView
@@ -13,6 +15,8 @@ from automation.services.quota_service import QuotaService
 from automation.services.gemini_service import GeminiService
 from automation.services.video_service import VideoService
 from automation.services.meta_service import MetaService
+
+logger = logging.getLogger(__name__)
 
 
 def get_client_ip(request):
@@ -359,6 +363,8 @@ class JobStatusView(APIView):
         if job.status == 'processing' and job.operation_id:
             is_done, video_bytes = GeminiService.check_veo_operation_status(job.operation_id)
             if is_done and video_bytes:
+                t_start = time.perf_counter()
+                logger.info("[%s] Gemini video download completed: bytes=%d", job.job_code, len(video_bytes))
                 # Video generated! Stitch with 3s Chambers Outro Bumper Card
                 config = GlobalRateLimitConfig.get_config()
                 selected_dur = job.video_duration or 10
@@ -371,19 +377,32 @@ class JobStatusView(APIView):
                 try:
                     master_bytes, outro_url = VideoService.assemble_reel(video_bytes, total_duration=total_duration)
                 except Exception as e:
+                    logger.error("[%s] Video assembly/watermarking failed: %s", job.job_code, e)
                     job.status = 'failed'
                     job.error_message = str(e)
                     job.status_message = 'Video watermarking failed.'
                     job.save()
                 else:
                     from automation.services.storage_service import StorageService
-                    media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
-                    job.media_url = media_url
-                    job.status = 'completed'
-                    job.progress = 100
-                    job.active_agent = 'publisher'
-                    job.status_message = f'Master {total_duration}-second reel finalized ({ai_duration}s AI + 3s chambers outro).'
-                    job.save()
+                    try:
+                        media_url = StorageService.upload_file(master_bytes, f"reel_{job.job_code}.mp4", "video/mp4")
+                        if not media_url:
+                            raise RuntimeError("Media upload returned an empty URL.")
+                    except Exception as e:
+                        logger.error("[%s] Media upload failed: %s", job.job_code, e)
+                        job.status = 'failed'
+                        job.error_message = str(e)
+                        job.status_message = 'Media upload failed.'
+                        job.save()
+                    else:
+                        job.media_url = media_url
+                        job.status = 'completed'
+                        job.progress = 100
+                        job.active_agent = 'publisher'
+                        job.status_message = f'Master {total_duration}-second reel finalized ({ai_duration}s AI + 3s chambers outro).'
+                        job.save()
+                        elapsed = round(time.perf_counter() - t_start, 3)
+                        logger.info("[%s] Final media URL persisted; total_elapsed=%ss", job.job_code, elapsed)
             elif is_done:
                 job.status = 'failed'
                 job.error_message = 'Video generation completed without video output.'
@@ -680,6 +699,133 @@ class OutroCardSettingsView(APIView):
         return Response({
             "success": True,
             "active_outro_card_url": url,
+            "config": QuotaConfigSerializer(config).data,
+        }, status=status.HTTP_200_OK)
+
+
+class WatermarkSettingsView(APIView):
+    """
+    GET /api/settings/watermark/ -> returns active transparent PNG watermark URL
+    GET /api/settings/watermark/?asset=default -> serves the bundled default 1080x1920 PNG
+    POST /api/settings/watermark/ -> uploads and persists a 9:16 transparent PNG watermark
+    DELETE /api/settings/watermark/ -> resets to bundled default 1080x1920 transparent PNG
+    """
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request):
+        if request.query_params.get('asset') == 'default':
+            from django.http import HttpResponse
+            default_bytes = VideoService.get_active_watermark_bytes('')
+            return HttpResponse(default_bytes, content_type='image/png')
+
+        config = GlobalRateLimitConfig.get_config()
+        active_url = (config.active_watermark_url or '').strip()
+        return Response({
+            "active_watermark_url": active_url,
+            "has_custom_watermark": bool(active_url),
+            "default_preview_path": "/api/settings/watermark/?asset=default",
+            "config": QuotaConfigSerializer(config).data,
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        uploaded_file = request.FILES.get('image') or request.FILES.get('file')
+        if not uploaded_file:
+            return Response(
+                {"error": "Please select a transparent PNG watermark image."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if uploaded_file.size > 5 * 1024 * 1024:
+            return Response(
+                {"error": "Watermark PNG must be under 5 MB."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        content_type = (uploaded_file.content_type or '').lower()
+        if content_type and content_type != 'image/png':
+            return Response(
+                {"error": "Unsupported format. Please upload a transparent PNG (.png) file."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        import io
+        from PIL import Image
+        from automation.services.storage_service import StorageService
+
+        try:
+            uploaded_file.seek(0)
+            raw_bytes = uploaded_file.read()
+            img = Image.open(io.BytesIO(raw_bytes))
+            img.verify()
+            img = Image.open(io.BytesIO(raw_bytes))
+        except Exception:
+            return Response(
+                {"error": "Invalid image file. Please upload a valid transparent PNG."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if img.format != 'PNG':
+            return Response(
+                {"error": "Watermark asset must be a valid PNG image."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        has_alpha = img.mode in ('RGBA', 'LA', 'PA') or ('transparency' in img.info)
+        if not has_alpha:
+            return Response(
+                {"error": "Watermark PNG must have a transparent background (alpha channel)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        w, h = img.size
+        if h <= 0 or abs((w / h) - (9.0 / 16.0)) > 0.03:
+            return Response(
+                {"error": f"Watermark must have a 9:16 vertical aspect ratio (recommended 1080×1920, got {w}×{h})."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            url = StorageService.upload_file(
+                raw_bytes,
+                "watermarks/advocate_watermark.png",
+                content_type="image/png",
+                preserve_path=True,
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to store watermark in Supabase Storage: {e}"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        version_tag = int(time.time())
+        sep = '&' if '?' in url else '?'
+        versioned_url = f"{url}{sep}v={version_tag}"
+
+        config = GlobalRateLimitConfig.get_config()
+        config.active_watermark_url = versioned_url
+        config.save(update_fields=['active_watermark_url', 'updated_at'])
+        VideoService.clear_watermark_cache()
+        config.refresh_from_db()
+
+        return Response({
+            "success": True,
+            "active_watermark_url": config.active_watermark_url,
+            "has_custom_watermark": True,
+            "default_preview_path": "/api/settings/watermark/?asset=default",
+            "config": QuotaConfigSerializer(config).data,
+        }, status=status.HTTP_200_OK)
+
+    def delete(self, request):
+        config = GlobalRateLimitConfig.get_config()
+        config.active_watermark_url = ''
+        config.save(update_fields=['active_watermark_url', 'updated_at'])
+        VideoService.clear_watermark_cache()
+        config.refresh_from_db()
+        return Response({
+            "success": True,
+            "active_watermark_url": '',
+            "has_custom_watermark": False,
+            "default_preview_path": "/api/settings/watermark/?asset=default",
             "config": QuotaConfigSerializer(config).data,
         }, status=status.HTTP_200_OK)
 

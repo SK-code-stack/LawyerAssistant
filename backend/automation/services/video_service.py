@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -246,6 +247,7 @@ class VideoService:
             or 'https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-linux-x64'
         )
         try:
+            logger.info("FFmpeg runtime download started into %s", target_path)
             os.makedirs(tmp_dir, exist_ok=True)
             tmp_file = f"{target_path}.{os.getpid()}.tmp"
             with requests.get(url, stream=True, timeout=60) as resp:
@@ -256,9 +258,10 @@ class VideoService:
                             f.write(chunk)
             os.chmod(tmp_file, 0o755)
             os.replace(tmp_file, target_path)
+            logger.info("FFmpeg runtime download completed: %s", target_path)
             return target_path
         except Exception as e:
-            logger.error("Failed to download runtime FFmpeg binary from %s: %s", url, e)
+            logger.error("Failed to download runtime FFmpeg binary: %s", e)
             return None
 
     @classmethod
@@ -427,17 +430,88 @@ class VideoService:
         return path.replace('\\', '/').replace(':', '\\:').replace("'", "\\'")
 
     @classmethod
+    def _watermark_cache_dir(cls) -> Path:
+        return Path(tempfile.gettempdir()) / 'watermark_cache'
+
+    @classmethod
+    def clear_watermark_cache(cls) -> None:
+        """Clears cached watermark PNG files when the active watermark is replaced or reset."""
+        cache_dir = cls._watermark_cache_dir()
+        if cache_dir.is_dir():
+            for p in cache_dir.glob('*.png'):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+    @classmethod
+    def get_active_watermark_bytes(cls, watermark_url: str | None = None) -> bytes:
+        """
+        Retrieves the active 1080x1920 transparent PNG watermark asset:
+        1. If `watermark_url` or `config.active_watermark_url` is set:
+           - Uses /tmp/watermark_cache (or OS temp cache) to avoid repeated Supabase downloads.
+           - Reads directly from MEDIA_ROOT for local /media/... URLs.
+        2. Otherwise returns the bundled default transparent PNG asset (`assets/default_watermark.png`).
+        """
+        target_url = (watermark_url or '').strip()
+        if not target_url:
+            try:
+                config = GlobalRateLimitConfig.get_config()
+                target_url = (getattr(config, 'active_watermark_url', '') or '').strip()
+            except Exception:
+                target_url = ''
+
+        if target_url:
+            if target_url.startswith(('http://', 'https://')):
+                cache_dir = cls._watermark_cache_dir()
+                cache_key = hashlib.sha256(target_url.encode('utf-8')).hexdigest()[:16]
+                cached_file = cache_dir / f"{cache_key}.png"
+                if cached_file.is_file() and cached_file.stat().st_size > 0:
+                    return cached_file.read_bytes()
+
+                try:
+                    resp = requests.get(target_url, timeout=20)
+                    resp.raise_for_status()
+                    data = resp.content
+                except Exception as e:
+                    raise RuntimeError(f"Failed to download active watermark asset: {e}") from e
+
+                if not data or not data.startswith(b'\x89PNG\r\n\x1a\n'):
+                    raise RuntimeError("Downloaded watermark asset is not a valid PNG image.")
+
+                try:
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    tmp_cache = cache_dir / f"{cache_key}.{os.getpid()}.tmp"
+                    tmp_cache.write_bytes(data)
+                    os.replace(tmp_cache, cached_file)
+                except OSError as e:
+                    logger.warning("Could not cache watermark PNG locally: %s", e)
+                return data
+
+            media_prefix = getattr(settings, 'MEDIA_URL', '/media/') or '/media/'
+            rel = target_url[len(media_prefix):].lstrip('/') if target_url.startswith(media_prefix) else target_url.lstrip('/')
+            local_file = Path(settings.MEDIA_ROOT) / rel
+            if not local_file.is_file():
+                raise RuntimeError(f"Configured watermark file not found at {local_file}.")
+            return local_file.read_bytes()
+
+        default_asset = Path(__file__).resolve().parent.parent / 'assets' / 'default_watermark.png'
+        if not default_asset.is_file():
+            raise RuntimeError("Default transparent PNG watermark asset is missing.")
+        return default_asset.read_bytes()
+
+    @classmethod
     def apply_advocate_watermark(
         cls,
         video_bytes: bytes,
         advocate_name: str | None = None,
         exclude_tail_seconds: float = 0.0,
+        watermark_bytes: bytes | None = None,
     ) -> bytes:
         """
-        Applies a centered, subtle, continuous advocate text watermark using FFprobe
-        metadata inspection and FFmpeg's drawtext filter, preserving original audio,
-        dimensions, aspect ratio, and frame rate.
-        When `exclude_tail_seconds > 0`, stops the watermark dynamically before the
+        Overlays the pre-rendered transparent PNG watermark centered on the video using
+        FFmpeg's `overlay` filter, preserving original audio, dimensions, aspect ratio,
+        and frame rate. When `exclude_tail_seconds > 0`, stops the overlay before the
         trailing fixed outro segment begins.
         """
         if not video_bytes:
@@ -448,50 +522,38 @@ class VideoService:
             raise RuntimeError("FFmpeg binary is not available for video watermarking.")
 
         ffprobe_bin = cls._find_ffprobe(ffmpeg_bin)
-        font_path = cls._find_watermark_font()
-        wm_config = cls.get_watermark_config(advocate_name=advocate_name)
-        watermark_text = wm_config['watermark_text']
-        opacity = wm_config['opacity']
+        wm_bytes = watermark_bytes if watermark_bytes is not None else cls.get_active_watermark_bytes()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             in_video = os.path.join(tmpdir, 'input_video.mp4')
             out_video = os.path.join(tmpdir, 'watermarked_video.mp4')
-            text_file = os.path.join(tmpdir, 'watermark_text.txt')
+            wm_png = os.path.join(tmpdir, 'watermark.png')
 
             with open(in_video, 'wb') as f:
                 f.write(video_bytes)
-            with open(text_file, 'w', encoding='utf-8', newline='') as f:
-                f.write(watermark_text)
+            with open(wm_png, 'wb') as f:
+                f.write(wm_bytes)
 
             meta = cls.probe_video_metadata(in_video, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
-            fontsize = cls._compute_responsive_fontsize(meta['width'], meta['height'], watermark_text)
 
-            font_esc = cls._escape_ffmpeg_filter_path(font_path)
-            text_esc = cls._escape_ffmpeg_filter_path(text_file)
-
+            enable_opt = ''
             if exclude_tail_seconds > 0 and meta['duration'] > 0:
                 content_end = max(0.0, round(meta['duration'] - float(exclude_tail_seconds), 3))
-                enable_expr = f"lt(t,{content_end})" if content_end > 0 else "0"
-            else:
-                enable_expr = "gte(t,0)"
+                enable_opt = f":enable='lt(t,{content_end})'" if content_end > 0 else ":enable='0'"
 
-            drawtext_filter = (
-                f"drawtext=fontfile='{font_esc}'"
-                f":textfile='{text_esc}':reload=0"
-                f":fontcolor=white@{opacity}"
-                f":fontsize={fontsize}"
-                f":x=(w-text_w)/2:y=(h-text_h)/2"
-                f":box=0:borderw=0:shadowx=0:shadowy=0"
-                f":enable='{enable_expr}'"
+            filter_complex = (
+                f"[1:v]format=rgba,scale={meta['width']}:{meta['height']}:force_original_aspect_ratio=decrease[wm];"
+                f"[0:v][wm]overlay=(W-w)/2:(H-h)/2:format=auto{enable_opt}[v]"
             )
 
             base_cmd = [
                 ffmpeg_bin, '-y',
                 '-i', in_video,
-                '-vf', drawtext_filter,
-                '-map', '0:v:0',
+                '-i', wm_png,
+                '-filter_complex', filter_complex,
+                '-map', '[v]',
                 '-map', '0:a?',
-                '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
+                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
             ]
             audio_args = ['-c:a', 'copy']
             tail_args = ['-movflags', '+faststart', out_video]
@@ -554,11 +616,12 @@ class VideoService:
         total_duration: int = 13,
         outro_bumper_url: str = None,
         advocate_name: str | None = None,
+        watermark_url: str | None = None,
     ) -> tuple[bytes, str]:
         """
-        Assembles the reel by appending the 3-second pre-uploaded/active Chambers
-        Outro Card to the end of the AI-generated video using FFmpeg, and applies
-        the continuous dynamic advocate watermark across the entire video.
+        Assembles the reel in a single FFmpeg pass by overlaying the reusable transparent
+        PNG watermark ONLY onto the AI-generated video content (`[0:v]`) and then
+        appending the untouched 3-second Chambers Outro Card (`[1:v]`).
         """
         if not outro_bumper_url:
             outro_bumper_url = cls.get_or_create_outro_bumper_url()
@@ -569,10 +632,7 @@ class VideoService:
         if not ffmpeg_bin:
             raise RuntimeError("FFmpeg is not available; cannot process and watermark generated video.")
 
-        font_path = cls._find_watermark_font()
-        wm_config = cls.get_watermark_config(advocate_name=advocate_name)
-        watermark_text = wm_config['watermark_text']
-        opacity = wm_config['opacity']
+        wm_bytes = cls.get_active_watermark_bytes(watermark_url=watermark_url)
 
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -584,36 +644,34 @@ class VideoService:
                 with open(card_png, 'wb') as f:
                     f.write(cls.get_active_outro_card_bytes(outro_bumper_url))
 
-                text_file = os.path.join(tmpdir, "watermark_text.txt")
-                with open(text_file, 'w', encoding='utf-8', newline='') as f:
-                    f.write(watermark_text)
+                wm_png = os.path.join(tmpdir, "watermark.png")
+                with open(wm_png, 'wb') as f:
+                    f.write(wm_bytes)
+
+                meta = cls.probe_video_metadata(in_video, ffprobe_bin, ffmpeg_bin=ffmpeg_bin)
+                content_duration = meta['duration']
+                has_audio = meta['has_audio']
 
                 out_master = os.path.join(tmpdir, f"master_{total_duration}s.mp4")
-                has_audio = cls._has_audio_stream(ffmpeg_bin, ffprobe_bin, in_video)
 
-                # Single-pass encoding: stitch 3s outro + apply continuous centered drawtext watermark
-                fontsize = cls._compute_responsive_fontsize(1080, 1920, watermark_text)
-                font_esc = cls._escape_ffmpeg_filter_path(font_path)
-                text_esc = cls._escape_ffmpeg_filter_path(text_file)
-                drawtext_filter = (
-                    f"drawtext=fontfile='{font_esc}'"
-                    f":textfile='{text_esc}':reload=0"
-                    f":fontcolor=white@{opacity}"
-                    f":fontsize={fontsize}"
-                    f":x=(w-text_w)/2:y=(h-text_h)/2"
-                    f":box=0:borderw=0:shadowx=0:shadowy=0"
-                    f":enable='gte(t,0)'"
-                )
-
+                # Single-pass encoding: overlay transparent PNG on AI content ONLY, then concat untouched 3s outro
                 scale_pad = "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p"
+                wm_prep = "[2:v]format=rgba,scale=1080:1920:force_original_aspect_ratio=decrease[wm]"
                 if has_audio:
                     cmd = [
                         ffmpeg_bin, "-y",
                         "-i", in_video,
                         "-loop", "1", "-t", "3", "-i", card_png,
+                        "-i", wm_png,
                         "-f", "lavfi", "-t", "3", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                         "-filter_complex",
-                        f"[0:v]{scale_pad},{drawtext_filter}[v0];[1:v]{scale_pad}[v1];[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];[v0][a0][v1][2:a]concat=n=2:v=1:a=1[v][a]",
+                        (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[0:a]aformat=sample_rates=44100:channel_layouts=stereo[a0];"
+                            f"[v0][a0][v1][3:a]concat=n=2:v=1:a=1[v][a]"
+                        ),
                         "-map", "[v]", "-map", "[a]",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                         "-c:a", "aac", "-b:a", "128k",
@@ -625,8 +683,14 @@ class VideoService:
                         ffmpeg_bin, "-y",
                         "-i", in_video,
                         "-loop", "1", "-t", "3", "-i", card_png,
+                        "-i", wm_png,
                         "-filter_complex",
-                        f"[0:v]{scale_pad},{drawtext_filter}[v0];[1:v]{scale_pad}[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
+                        (
+                            f"[0:v]{scale_pad}[v0_raw];{wm_prep};"
+                            f"[v0_raw][wm]overlay=(W-w)/2:(H-h)/2:format=auto[v0];"
+                            f"[1:v]{scale_pad}[v1];"
+                            f"[v0][v1]concat=n=2:v=1:a=0[v]"
+                        ),
                         "-map", "[v]",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                         "-movflags", "+faststart",
@@ -635,13 +699,19 @@ class VideoService:
 
                 subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
                 with open(out_master, 'rb') as f:
-                    return f.read(), outro_bumper_url
+                    out_bytes = f.read()
+                logger.info(
+                    "FFmpeg PNG watermark overlay + reel assembly completed: content_duration=%.2fs bytes=%d",
+                    content_duration,
+                    len(out_bytes),
+                )
+                return out_bytes, outro_bumper_url
         except subprocess.CalledProcessError as e:
             err_detail = (e.stderr or b"").decode(errors="ignore")[-500:]
-            logger.error("FFmpeg single-pass assembly+watermark failed (exit %s): %s", e.returncode, err_detail)
+            logger.error("FFmpeg single-pass PNG overlay+assembly failed (exit %s): %s", e.returncode, err_detail)
             raise RuntimeError(f"FFmpeg reel assembly failed (exit {e.returncode}): {err_detail}") from e
         except Exception as e:
-            logger.error("FFmpeg single-pass assembly+watermark failed: %s", e)
+            logger.error("FFmpeg single-pass PNG overlay+assembly failed: %s", e)
             raise RuntimeError(f"FFmpeg reel assembly failed: {e}") from e
 
     @classmethod

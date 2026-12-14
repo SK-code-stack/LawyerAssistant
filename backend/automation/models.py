@@ -81,6 +81,11 @@ class GlobalRateLimitConfig(models.Model):
         default='',
         help_text="Currently active 3-second Outro Card URL used across all reels."
     )
+    active_watermark_url = models.TextField(
+        blank=True,
+        default='',
+        help_text="Currently active 1080x1920 transparent PNG watermark URL overlaid on generated reel content."
+    )
 
     # Meta Graph API Credentials (editable from frontend Settings when token expires)
     meta_page_id = models.CharField(

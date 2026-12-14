@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { SocialJob } from '../types';
 import { AGENT_CHARACTERS, CHIEF_OF_STAFF_THOUGHTS } from '../services/mockData';
 import { api } from '../services/api';
-import { Clock, ShieldCheck, Sparkles, CheckCircle2, Bot } from 'lucide-react';
+import { Clock, CheckCircle2, Bot, Loader2 } from 'lucide-react';
 
 interface WorkFloorProps {
   job: SocialJob;
@@ -11,81 +11,123 @@ interface WorkFloorProps {
   onFail?: (errorMessage: string) => void;
 }
 
+const REEL_STAGES = [
+  'Developing your reel idea and creative concept.',
+  'Writing and implementing your reel script.',
+  'Preparing scenes and visual elements.',
+  'Adding your advocate watermark to the reel.',
+  'Tuning graphics and refining video presentation.',
+  'Finalizing your reel for Instagram and social media.',
+];
+
+const POST_STAGES = [
+  'Developing your post idea and creative concept.',
+  'Writing engaging content for your post.',
+  'Structuring your message and captions.',
+  'Designing and refining post visuals.',
+  'Applying relevant branding and advocate identity.',
+  'Finalizing your post for social media publishing.',
+];
+
+const REEL_AGENT_TASKS: Record<string, string> = {
+  researcher: 'Developing reel concept',
+  writer: 'Writing reel script',
+  designer: 'Preparing scenes & visuals',
+  video_editor: 'Adding advocate watermark',
+  compliance: 'Refining video presentation',
+  publisher: 'Finalizing reel output',
+};
+
+const POST_AGENT_TASKS: Record<string, string> = {
+  researcher: 'Developing post concept',
+  writer: 'Writing post content',
+  designer: 'Designing post visuals',
+  compliance: 'Applying advocate branding',
+  publisher: 'Finalizing post output',
+};
+
+const POST_THOUGHTS = [
+  'Researcher Hamza is verifying statutory references and structuring your post concept.',
+  'Writer Tariq is crafting clear, dignified legal commentary and captions.',
+  'Designer Bilal is designing and refining your post visuals in your chambers palette.',
+  'Compliance Officer Amina is verifying advocate branding and Bar Council compliance.',
+  'Publisher Faisal is finalizing your post for social media publishing.',
+];
+
 export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [progress, setProgress] = useState(12);
-  const [activeAgentIndex, setActiveAgentIndex] = useState(0);
-  const [secondsRemaining, setSecondsRemaining] = useState(36);
+  const [stageStep, setStageStep] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [chiefThoughtIndex, setChiefThoughtIndex] = useState(0);
   const [agentBubbles, setAgentBubbles] = useState<string[]>(
     AGENT_CHARACTERS.map((a) => a.activeBubbles[0])
   );
 
   const isReel = job.format === 'reel' || job.format === 'both';
-  // If post only, video editor can be marked as bypassed/skipped
-  const activeAgentCount = isReel ? 6 : 5;
+  const contentLabel = isReel ? 'reel' : 'post';
+  const activeStages = isReel ? REEL_STAGES : POST_STAGES;
+  const visibleAgentIndices = isReel ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5];
+  const activeAgentIndex = visibleAgentIndices[stageStep % visibleAgentIndices.length];
+  const currentStageIndex = stageStep % activeStages.length;
+  const isDelayed = stageStep >= activeStages.length;
+  const activeThoughts = isReel ? CHIEF_OF_STAFF_THOUGHTS : POST_THOUGHTS;
+  const progress = Math.min(92, Math.round(((currentStageIndex + 1) / activeStages.length) * 90));
 
-  // 1. Overall Progress & Chief of Staff Commentary Timer with Live Backend Polling
+  // 1. Continuous Stage Cycling & Live Backend Polling (Source of Truth)
   useEffect(() => {
-    let isCompleted = false;
+    let isTerminated = false;
+    let isPolling = false;
     const startTime = Date.now();
-    const duration = 12000;
 
-    // Background status polling for Gemini Omni / serverless operations
-    const pollInterval = setInterval(async () => {
-      if (job.id && !isCompleted) {
+    const pollStatus = async () => {
+      if (!job.id || isTerminated || isPolling) return;
+      isPolling = true;
+      try {
         const liveStatus = await api.getJobStatus(job.id);
-        if (
-          liveStatus?.status === 'completed' &&
-          (liveStatus.mediaType !== 'video' || Boolean(liveStatus.mediaUrl)) &&
-          !isCompleted
-        ) {
-          isCompleted = true;
-          setProgress(100);
-          setSecondsRemaining(0);
-          clearInterval(progressInterval);
+        if (isTerminated || !liveStatus) return;
+
+        if (liveStatus.status === 'completed' && Boolean(liveStatus.mediaUrl)) {
+          isTerminated = true;
           clearInterval(pollInterval);
-          setTimeout(() => onComplete(liveStatus), 800);
-        } else if (liveStatus?.status === 'failed' && !isCompleted) {
-          isCompleted = true;
-          clearInterval(progressInterval);
+          clearInterval(stageInterval);
+          clearInterval(elapsedInterval);
+          setTimeout(() => onComplete(liveStatus), 600);
+        } else if (liveStatus.status === 'failed') {
+          isTerminated = true;
           clearInterval(pollInterval);
-          onFail?.(liveStatus.statusMessage || 'Video generation failed. Please try again.');
+          clearInterval(stageInterval);
+          clearInterval(elapsedInterval);
+          onFail?.(
+            liveStatus.statusMessage ||
+              `${isReel ? 'Reel' : 'Post'} generation failed. Please try again.`
+          );
         }
+      } catch {
+        // Temporary network/polling errors must not stop animations or fail the job
+      } finally {
+        isPolling = false;
       }
-    }, 2500);
+    };
 
-    const progressInterval = setInterval(() => {
-      const elapsed = Date.now() - startTime;
-      const isAlreadyReady =
-        job.status === 'completed' &&
-        (job.mediaType !== 'video' || Boolean(job.mediaUrl));
-      // Hold at 90% until backend confirms generation is completed with media ready
-      const maxPct = isAlreadyReady ? 100 : 90;
-      const pct = Math.min(maxPct, Math.round((elapsed / duration) * maxPct));
-      setProgress(pct);
+    const pollInterval = setInterval(pollStatus, 3000);
+    pollStatus();
 
-      const remaining = Math.max(0, Math.ceil((duration - elapsed) / 1000));
-      setSecondsRemaining(!isAlreadyReady && pct >= 90 ? 5 : remaining);
-
-      // Determine active agent based on progress
-      const currentIdx = Math.min(
-        activeAgentCount - 1,
-        Math.floor((pct / 100) * activeAgentCount)
-      );
-      setActiveAgentIndex(currentIdx);
-
-      if (isAlreadyReady && pct >= 100 && !isCompleted) {
-        isCompleted = true;
-        clearInterval(progressInterval);
-        clearInterval(pollInterval);
-        setTimeout(() => onComplete(job), 1200);
+    // Continuously advance through content-specific stages and cycle if API takes longer
+    const stageInterval = setInterval(() => {
+      if (!isTerminated) {
+        setStageStep((prev) => prev + 1);
       }
-    }, 200);
+    }, 3500);
+
+    const elapsedInterval = setInterval(() => {
+      if (!isTerminated) {
+        setElapsedSeconds(Math.floor((Date.now() - startTime) / 1000));
+      }
+    }, 1000);
 
     // Rotate chief of staff guidance lines every 7 seconds
     const thoughtInterval = setInterval(() => {
-      setChiefThoughtIndex((prev) => (prev + 1) % CHIEF_OF_STAFF_THOUGHTS.length);
+      setChiefThoughtIndex((prev) => (prev + 1) % activeThoughts.length);
     }, 7000);
 
     // Rotate agent speech bubbles every 3.2 seconds
@@ -93,19 +135,21 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
       setAgentBubbles((prev) =>
         prev.map((_, idx) => {
           const char = AGENT_CHARACTERS[idx];
-          const nextIdx = (Math.floor(Math.random() * char.activeBubbles.length)) % char.activeBubbles.length;
+          const nextIdx = Math.floor(Math.random() * char.activeBubbles.length) % char.activeBubbles.length;
           return char.activeBubbles[nextIdx];
         })
       );
     }, 3200);
 
     return () => {
-      clearInterval(progressInterval);
+      isTerminated = true;
       clearInterval(pollInterval);
+      clearInterval(stageInterval);
+      clearInterval(elapsedInterval);
       clearInterval(thoughtInterval);
       clearInterval(bubbleInterval);
     };
-  }, [activeAgentCount, job.id, job.status, onComplete, onFail]);
+  }, [job.id, isReel, activeThoughts.length, onComplete, onFail]);
 
   // 2. High Performance 60FPS Canvas "Tiny Office" Animation
   useEffect(() => {
@@ -379,7 +423,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
               </h3>
             </div>
             <p className="text-xs text-[#9AA4B8] mt-0.5">
-              6 autonomous agents assembling your {job.format === 'both' ? 'post & reel' : job.format} in {job.video_language || 'English'} for {job.platform === 'both' ? 'Instagram & Facebook' : job.platform}
+              {visibleAgentIndices.length} autonomous agents assembling your {job.format === 'both' ? 'post & reel' : job.format} in {job.video_language || 'English'} for {job.platform === 'both' ? 'Instagram & Facebook' : job.platform}
             </p>
           </div>
 
@@ -388,20 +432,13 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
               <Clock className="w-4 h-4 text-[#C8A24A]" />
               <div className="text-right">
                 <div className="text-xs font-semibold text-[#F3EEE3]">
-                  {secondsRemaining > 0 ? `About ${secondsRemaining}s left` : 'Finalizing draft...'}
+                  {isDelayed ? `Still working (${elapsedSeconds}s)` : `Elapsed ${elapsedSeconds}s`}
                 </div>
                 <div className="text-[10px] text-[#9AA4B8]">
-                  {progress}% completed
+                  Stage {currentStageIndex + 1} of {activeStages.length}
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onComplete(job)}
-              className="text-[11px] font-medium text-[#C8A24A] hover:text-[#DFBE6E] bg-[#16223A] border border-[#C8A24A]/30 hover:border-[#C8A24A]/60 px-2.5 py-2 rounded-xl transition-all whitespace-nowrap"
-            >
-              Skip to Review ➔
-            </button>
           </div>
         </div>
 
@@ -415,17 +452,17 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
           />
         </div>
 
-        {/* Chief of Staff Live Commentary Line */}
+        {/* Current Working Stage & Commentary Line */}
         <div className="bg-[#16223A]/80 border border-[#C8A24A]/25 rounded-xl p-3 mb-5 flex items-start space-x-3 backdrop-blur-sm">
           <div className="w-7 h-7 rounded-full bg-[#C8A24A]/20 border border-[#C8A24A]/40 flex items-center justify-center shrink-0 mt-0.5">
             <Bot className="w-4 h-4 text-[#C8A24A]" />
           </div>
           <div>
             <span className="text-[10px] uppercase tracking-wider font-semibold text-[#C8A24A] block">
-              Chief of Staff Audio Update
+              {activeStages[currentStageIndex]}
             </span>
             <p className="text-xs sm:text-sm text-[#F3EEE3] font-medium leading-relaxed">
-              &ldquo;{CHIEF_OF_STAFF_THOUGHTS[chiefThoughtIndex]}&rdquo;
+              &ldquo;{activeThoughts[chiefThoughtIndex % activeThoughts.length]}&rdquo;
             </p>
           </div>
         </div>
@@ -453,7 +490,7 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
                         className="bg-[#111A2E]/95 border border-[#C8A24A] text-[#F3EEE3] text-[10px] sm:text-[11px] px-2 py-1.5 rounded-lg shadow-[0_4px_12px_rgba(0,0,0,0.6)] text-center max-w-[130px] font-medium backdrop-blur-md"
                       >
                         <span className="block text-[9px] text-[#C8A24A] font-bold">
-                          {agent.task}
+                          {(isReel ? REEL_AGENT_TASKS[agent.id] : POST_AGENT_TASKS[agent.id]) || agent.task}
                         </span>
                         <span>{agentBubbles[i]}</span>
                       </motion.div>
@@ -468,11 +505,14 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
         </div>
 
         {/* Agent Task List Grid (Mobile friendly text checklist) */}
-        <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className={`mt-4 grid grid-cols-2 sm:grid-cols-3 ${isReel ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-2`}>
           {AGENT_CHARACTERS.map((agent, index) => {
-            const isCompleted = index < activeAgentIndex;
-            const isCurrent = index === activeAgentIndex;
             if (!isReel && agent.id === 'video_editor') return null;
+            const visiblePos = visibleAgentIndices.indexOf(index);
+            const activeVisiblePos = visibleAgentIndices.indexOf(activeAgentIndex);
+            const isCompleted = !isDelayed && visiblePos < activeVisiblePos;
+            const isCurrent = index === activeAgentIndex;
+            const taskLabel = (isReel ? REEL_AGENT_TASKS[agent.id] : POST_AGENT_TASKS[agent.id]) || agent.task;
 
             return (
               <div
@@ -498,11 +538,34 @@ export const WorkFloor: React.FC<WorkFloorProps> = ({ job, onComplete, onFail })
                   </span>
                 </div>
                 <div className="text-[10px] text-[#9AA4B8] truncate">
-                  {agent.task}
+                  {taskLabel}
                 </div>
               </div>
             );
           })}
+        </div>
+
+        {/* Dynamic Processing Message Below Characters */}
+        <div
+          data-testid="workfloor-processing-status"
+          className="mt-4 bg-[#0A1020]/80 border border-white/[0.08] rounded-xl px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center space-x-3 min-w-0">
+            <Loader2 className="w-4 h-4 text-[#C8A24A] animate-spin shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-semibold text-[#F3EEE3]">
+                {isDelayed ? 'Still Processing...' : `Processing your ${contentLabel}...`}
+              </div>
+              <p className="text-[11px] sm:text-xs text-[#9AA4B8]">
+                {isDelayed
+                  ? 'Our models are working on your content. This may take a little longer. Kindly wait while we finalize everything.'
+                  : 'Our models are working to create your content. Kindly wait.'}
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-medium text-[#C8A24A] shrink-0 hidden sm:inline">
+            {activeStages[currentStageIndex]}
+          </span>
         </div>
       </div>
     </div>

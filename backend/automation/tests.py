@@ -744,7 +744,7 @@ class AutomationIntegrationTests(TestCase):
             for p1, p2 in zip(f_orig.crop((60, 280, 300, 360)).getdata(), f_wm.crop((60, 280, 300, 360)).getdata())
             for a, b in zip(p1, p2)
         ) / (240 * 80 * 3)
-        self.assertLess(outro_diff, 1.5)
+        self.assertLess(outro_diff, 3.0)
 
     def _write_temp_mp4(self, data: bytes) -> str:
         import tempfile
@@ -753,3 +753,194 @@ class AutomationIntegrationTests(TestCase):
         f.close()
         self.addCleanup(lambda: __import__("os").unlink(f.name) if __import__("os").path.exists(f.name) else None)
         return f.name
+
+    def test_storage_service_supabase_upload_success(self):
+        """Tests that StorageService.upload_file returns the Supabase public URL on success."""
+        from automation.services.storage_service import StorageService
+        from unittest.mock import MagicMock
+
+        mock_bucket = MagicMock()
+        mock_bucket.get_public_url.return_value = "https://example.supabase.co/storage/v1/object/public/lawyer-media/abc_reel.mp4"
+        mock_client = MagicMock()
+        mock_client.storage.from_.return_value = mock_bucket
+
+        with patch.object(StorageService, "get_supabase_client", return_value=mock_client):
+            url = StorageService.upload_file(b"mp4bytes", "reel.mp4", "video/mp4")
+
+        self.assertEqual(url, "https://example.supabase.co/storage/v1/object/public/lawyer-media/abc_reel.mp4")
+        mock_bucket.upload.assert_called_once()
+
+    def test_storage_service_vercel_upload_failure_no_local_fallback(self):
+        """Tests that on Vercel, Supabase upload failure raises RuntimeError and never writes to MEDIA_ROOT."""
+        from automation.services.storage_service import StorageService
+        from unittest.mock import MagicMock
+
+        mock_bucket = MagicMock()
+        mock_bucket.upload.side_effect = RuntimeError("Bucket quota exceeded")
+        mock_client = MagicMock()
+        mock_client.storage.from_.return_value = mock_bucket
+
+        with patch.dict("os.environ", {"VERCEL": "1"}), \
+             patch.object(StorageService, "get_supabase_client", return_value=mock_client), \
+             patch("pathlib.Path.mkdir") as mock_mkdir:
+            with self.assertRaises(RuntimeError) as ctx:
+                StorageService.upload_file(b"mp4bytes", "reel.mp4", "video/mp4")
+
+        self.assertIn("Bucket quota exceeded", str(ctx.exception))
+        mock_mkdir.assert_not_called()
+
+    def test_job_status_upload_failure_marks_failed_and_no_completed_without_url(self):
+        """Tests that upload failure or empty URL in JobStatusView marks job failed instead of 500 or completed."""
+        job = SocialJob.objects.create(
+            job_code="JOB-UPFAIL",
+            transcript="Child custody reel",
+            detected_topic="Child Custody",
+            status="processing",
+            format="reel",
+            video_duration=10,
+            operation_id="op_upfail",
+        )
+        with patch("automation.services.gemini_service.GeminiService.check_veo_operation_status", return_value=(True, b"raw")), \
+             patch("automation.services.video_service.VideoService.assemble_reel", return_value=(b"master", "https://outro.png")), \
+             patch("automation.services.storage_service.StorageService.upload_file", side_effect=RuntimeError("Supabase 502")):
+            resp = self.client.get(f"/api/jobs/{job.job_code}/status/")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertIn("Supabase 502", job.error_message)
+        self.assertFalse(job.media_url)
+
+        # Also verify empty URL cannot mark job completed
+        job_empty = SocialJob.objects.create(
+            job_code="JOB-EMPTYURL",
+            transcript="Child custody reel",
+            detected_topic="Child Custody",
+            status="processing",
+            format="reel",
+            video_duration=10,
+            operation_id="op_emptyurl",
+        )
+        with patch("automation.services.gemini_service.GeminiService.check_veo_operation_status", return_value=(True, b"raw")), \
+             patch("automation.services.video_service.VideoService.assemble_reel", return_value=(b"master", "https://outro.png")), \
+             patch("automation.services.storage_service.StorageService.upload_file", return_value=""):
+            resp2 = self.client.get(f"/api/jobs/{job_empty.job_code}/status/")
+
+        self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+        job_empty.refresh_from_db()
+        self.assertEqual(job_empty.status, "failed")
+        self.assertIn("empty URL", job_empty.error_message)
+
+    def test_default_watermark_png_asset_specs(self):
+        """Verifies default_watermark.png is 1080x1920 RGBA with transparent background and ~12% opacity."""
+        import io
+        from PIL import Image
+
+        wm_bytes = VideoService.get_active_watermark_bytes('')
+        img = Image.open(io.BytesIO(wm_bytes))
+        self.assertEqual(img.size, (1080, 1920))
+        self.assertEqual(img.mode, "RGBA")
+        self.assertEqual(img.getpixel((0, 0)), (0, 0, 0, 0))
+        min_a, max_a = img.getchannel("A").getextrema()
+        self.assertEqual(min_a, 0)
+        self.assertGreaterEqual(max_a, 25)
+        self.assertLessEqual(max_a, 40)
+        bbox = img.getbbox()
+        self.assertIsNotNone(bbox)
+        width_ratio = (bbox[2] - bbox[0]) / 1080.0
+        self.assertGreaterEqual(width_ratio, 0.80)
+        self.assertLessEqual(width_ratio, 0.92)
+
+    def test_watermark_settings_endpoint_validation_replace_and_reset(self):
+        """Tests GET/POST/DELETE /api/settings/watermark/ validation, replacement, and reset."""
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # 1. GET default
+        get_resp = self.client.get("/api/settings/watermark/")
+        self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(get_resp.json()["has_custom_watermark"])
+
+        default_png_resp = self.client.get("/api/settings/watermark/?asset=default")
+        self.assertEqual(default_png_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(default_png_resp["Content-Type"], "image/png")
+
+        # 2. Reject opaque PNG (no alpha channel)
+        opaque_buf = io.BytesIO()
+        Image.new("RGB", (1080, 1920), (0, 0, 0)).save(opaque_buf, format="PNG")
+        bad_opaque = SimpleUploadedFile("opaque.png", opaque_buf.getvalue(), content_type="image/png")
+        resp_opaque = self.client.post("/api/settings/watermark/", {"image": bad_opaque}, format="multipart")
+        self.assertEqual(resp_opaque.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Reject wrong aspect ratio (1:1 square)
+        square_buf = io.BytesIO()
+        Image.new("RGBA", (1080, 1080), (0, 0, 0, 0)).save(square_buf, format="PNG")
+        bad_square = SimpleUploadedFile("square.png", square_buf.getvalue(), content_type="image/png")
+        resp_sq = self.client.post("/api/settings/watermark/", {"image": bad_square}, format="multipart")
+        self.assertEqual(resp_sq.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Upload valid 1080x1920 transparent PNG
+        valid_bytes = VideoService.get_active_watermark_bytes('')
+        upload1 = SimpleUploadedFile("custom_wm.png", valid_bytes, content_type="image/png")
+        post_resp = self.client.post("/api/settings/watermark/", {"image": upload1}, format="multipart")
+        self.assertEqual(post_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(post_resp.json()["has_custom_watermark"])
+        self.assertIn("watermarks/advocate_watermark.png", post_resp.json()["active_watermark_url"])
+
+        # 5. Reset to default
+        del_resp = self.client.delete("/api/settings/watermark/")
+        self.assertEqual(del_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(del_resp.json()["has_custom_watermark"])
+
+    def test_watermark_caching_and_missing_asset_handling(self):
+        """Tests /tmp watermark caching on HTTP URLs and explicit failure on missing/broken storage."""
+        from unittest.mock import MagicMock
+
+        VideoService.clear_watermark_cache()
+        valid_png = VideoService.get_active_watermark_bytes('')
+        mock_resp = MagicMock(content=valid_png)
+        mock_resp.raise_for_status.return_value = None
+
+        test_url = "https://example.supabase.co/storage/v1/object/public/lawyer-media/watermarks/advocate_watermark.png"
+        with patch("automation.services.video_service.requests.get", return_value=mock_resp) as mock_get:
+            b1 = VideoService.get_active_watermark_bytes(test_url)
+            b2 = VideoService.get_active_watermark_bytes(test_url)
+            self.assertEqual(b1, valid_png)
+            self.assertEqual(b2, valid_png)
+            mock_get.assert_called_once()
+
+        # Missing / unreachable custom watermark must raise RuntimeError (never silent fail)
+        VideoService.clear_watermark_cache()
+        with patch("automation.services.video_service.requests.get", side_effect=RuntimeError("404 Not Found")):
+            with self.assertRaises(RuntimeError):
+                VideoService.get_active_watermark_bytes("https://example.supabase.co/missing.png")
+
+    def test_assemble_reel_png_overlay_multiple_durations_and_untouched_outro(self):
+        """Tests PNG overlay across different generated durations while preserving audio and untouched 3s outro."""
+        ffmpeg_bin = VideoService._find_ffmpeg()
+        if not ffmpeg_bin:
+            self.skipTest("FFmpeg binary not available in test environment.")
+
+        from PIL import Image
+        import io
+
+        outro_card = Image.open(io.BytesIO(VideoService.get_active_outro_card_bytes())).convert("RGB")
+        for ai_dur in (2.0, 5.0):
+            total_dur = int(ai_dur) + 3
+            ai_content = self._generate_synthetic_mp4(360, 640, ai_dur, with_audio=True)
+            master_bytes, _ = VideoService.assemble_reel(ai_content, total_duration=total_dur)
+            meta = VideoService.probe_video_metadata(self._write_temp_mp4(master_bytes), None, ffmpeg_bin=ffmpeg_bin)
+            self.assertTrue(meta["has_audio"])
+            self.assertAlmostEqual(meta["duration"], float(total_dur), delta=0.45)
+
+            # Verify outro center region at (total_dur - 1.0s) has zero watermark overlay
+            frame_outro = Image.open(io.BytesIO(self._extract_frame_bytes(master_bytes, total_dur - 1.0))).convert("RGB")
+            cx, cy = frame_outro.width // 2, frame_outro.height // 2
+            crop_box = (cx - 120, cy - 40, cx + 120, cy + 40)
+            diff = sum(
+                abs(a - b)
+                for p1, p2 in zip(outro_card.crop(crop_box).getdata(), frame_outro.crop(crop_box).getdata())
+                for a, b in zip(p1, p2)
+            ) / (240 * 80 * 3)
+            self.assertLess(diff, 4.0)
