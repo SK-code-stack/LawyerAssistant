@@ -594,7 +594,7 @@ class HistoryListView(APIView):
         sync_cutoff = now - timedelta(minutes=5)
         ninety_days_ago = now - timedelta(days=90)
         latest_pub = SocialJob.objects.filter(status='published').order_by('-updated_at').first()
-        should_sync_meta = force_sync or (latest_pub is not None and latest_pub.updated_at <= sync_cutoff)
+        should_sync_meta = force_sync or latest_pub is None or latest_pub.updated_at <= sync_cutoff
 
         sync_errors: list[dict] = []
         insights_status_map: dict[str, dict] = {}
@@ -608,7 +608,9 @@ class HistoryListView(APIView):
 
         if should_sync_meta:
             try:
-                MetaService.sync_recent_meta_posts(limit=10)
+                import_errors: list[dict] = []
+                MetaService.sync_recent_meta_posts(limit=10, errors_out=import_errors)
+                sync_errors.extend(import_errors)
             except Exception as e:
                 logger.exception("Meta history import failed: %s", e)
                 sync_errors.append({'job_id': 'import', 'platform': 'meta', 'message': str(e)[:180]})

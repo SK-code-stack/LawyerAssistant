@@ -73,9 +73,13 @@ export function App() {
   const [isHistoryRefreshing, setIsHistoryRefreshing] = useState<boolean>(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const isHistoryFetchingRef = useRef<boolean>(false);
+  const pendingForceSyncRef = useRef<boolean>(false);
 
   const refreshHistory = useCallback(async (forceSync = false, silent = false) => {
-    if (isHistoryFetchingRef.current) return;
+    if (isHistoryFetchingRef.current) {
+      if (forceSync) pendingForceSyncRef.current = true;
+      return;
+    }
     isHistoryFetchingRef.current = true;
     if (!silent) {
       setIsHistoryRefreshing(true);
@@ -94,6 +98,10 @@ export function App() {
       isHistoryFetchingRef.current = false;
       if (!silent) {
         setIsHistoryRefreshing(false);
+      }
+      if (pendingForceSyncRef.current) {
+        pendingForceSyncRef.current = false;
+        void refreshHistory(true, true);
       }
     }
   }, []);

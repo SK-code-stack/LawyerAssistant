@@ -1329,7 +1329,7 @@ class MetaService:
         return datetime(2026, 12, 4, 0, 0, 0, tzinfo=ZoneInfo('Asia/Karachi'))
 
     @classmethod
-    def sync_recent_meta_posts(cls, limit: int = 10) -> int:
+    def sync_recent_meta_posts(cls, limit: int = 10, errors_out: list[dict] | None = None) -> int:
         """
         Fetches recent published posts/reels from the connected Facebook Page and
         Instagram account (from 4 Dec 2026 onward) and imports any missing ones
@@ -1419,8 +1419,18 @@ class MetaService:
                         )
                         cls.sync_job_engagement(job)
                         imported += 1
+                elif errors_out is not None:
+                    errors_out.append({
+                        'job_id': 'import',
+                        'platform': 'instagram',
+                        'code': resp.status_code,
+                        'kind': 'token' if resp.status_code in (400, 401) else 'api',
+                        'message': (resp.text or f'HTTP {resp.status_code}')[:180],
+                    })
             except Exception as e:
                 print(f"Instagram history import warning: {e}")
+                if errors_out is not None:
+                    errors_out.append({'job_id': 'import', 'platform': 'instagram', 'kind': 'exception', 'message': str(e)[:180]})
 
         # 2. Import from Facebook Page
         if page_id:
@@ -1511,8 +1521,18 @@ class MetaService:
                         )
                         cls.sync_job_engagement(job)
                         imported += 1
+                elif errors_out is not None:
+                    errors_out.append({
+                        'job_id': 'import',
+                        'platform': 'facebook',
+                        'code': resp.status_code,
+                        'kind': 'token' if resp.status_code in (400, 401) else 'api',
+                        'message': (resp.text or f'HTTP {resp.status_code}')[:180],
+                    })
             except Exception as e:
                 print(f"Facebook history import warning: {e}")
+                if errors_out is not None:
+                    errors_out.append({'job_id': 'import', 'platform': 'facebook', 'kind': 'exception', 'message': str(e)[:180]})
 
         return imported
 

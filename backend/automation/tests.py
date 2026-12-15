@@ -1033,6 +1033,54 @@ class AutomationIntegrationTests(TestCase):
             ) / (300 * 100 * 3)
             self.assertLess(diff, 3.0)
 
+    def test_history_syncs_when_no_published_jobs_and_reports_meta_errors(self):
+        """
+        Tests that GET /api/history/ triggers Meta sync even when DB has 0 published records,
+        returns scheduled + published records with totals, and surfaces Meta import errors.
+        """
+        from unittest.mock import MagicMock
+
+        # 1. Create a scheduled (pending) job and zero published jobs
+        SocialJob.objects.create(
+            job_code="JOB-SCHED-HIST",
+            transcript="Scheduled bail post",
+            detected_topic="Pre-Arrest Bail",
+            status="pending",
+            format="post",
+            platform="facebook",
+            schedule="evening",
+        )
+
+        ig_resp = MagicMock(ok=True, status_code=200)
+        ig_resp.json.return_value = {
+            "data": [
+                {
+                    "id": "ig_media_999",
+                    "caption": "Child Custody Rights under Guardians Act",
+                    "media_type": "IMAGE",
+                    "permalink": "https://www.instagram.com/p/test999/",
+                    "timestamp": "2026-12-10T10:00:00+00:00",
+                    "like_count": 42,
+                    "comments_count": 7,
+                }
+            ]
+        }
+        fb_resp = MagicMock(ok=False, status_code=401, text='{"error":{"message":"Expired token"}}')
+
+        with patch("automation.services.meta_service.MetaService._get_credentials", return_value=("page_1", "tok_1", "ig_1")), \
+             patch("automation.services.meta_service.MetaService._resolve_page_access_token", return_value="tok_1"), \
+             patch("automation.services.meta_service.MetaService.sync_job_engagement", return_value={"insights_status": "ok", "errors": []}), \
+             patch("automation.services.meta_service.requests.get", side_effect=[ig_resp, fb_resp]):
+            resp = self.client.get("/api/history/")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        data = resp.json()
+        self.assertEqual(len(data["records"]), 2)
+        self.assertEqual(data["totals"]["all"]["likes"], 42)
+        self.assertEqual(data["totals"]["all"]["comments"], 7)
+        self.assertEqual(len(data["sync_errors"]), 1)
+        self.assertEqual(data["sync_errors"][0]["platform"], "facebook")
+
 class JWTAuthenticationTests(TestCase):
     def setUp(self):
         self.client = APIClient()

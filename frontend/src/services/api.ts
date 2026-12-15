@@ -515,9 +515,27 @@ export const api = {
             synced_at: data.synced_at,
           };
         }
+      } else {
+        let errText = `History request failed (HTTP ${resp.status})`;
+        try {
+          const errJson = await resp.json();
+          if (errJson?.detail || errJson?.error) {
+            errText = String(errJson.detail || errJson.error);
+          }
+        } catch {
+          // ignore non-JSON error body
+        }
+        return {
+          records: [],
+          sync_errors: [{ platform: 'meta', kind: 'api', code: resp.status, message: errText }],
+        };
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Fetch history warning:', err);
+      return {
+        records: [],
+        sync_errors: [{ platform: 'meta', kind: 'network', message: err?.message || 'Network error loading history' }],
+      };
     }
     return { records: [], sync_errors: [] };
   },
