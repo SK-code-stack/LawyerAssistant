@@ -1081,6 +1081,22 @@ class AutomationIntegrationTests(TestCase):
         self.assertEqual(len(data["sync_errors"]), 1)
         self.assertEqual(data["sync_errors"][0]["platform"], "facebook")
 
+    def test_global_config_fallback_and_history_unhandled_error_json(self):
+        """Tests GlobalRateLimitConfig fallback on unmigrated column and HistoryListView sanitized 500 JSON."""
+        from django.db.utils import ProgrammingError
+
+        with patch.object(GlobalRateLimitConfig.objects, "get_or_create", side_effect=ProgrammingError("column active_watermark_url does not exist")):
+            cfg = GlobalRateLimitConfig.get_config()
+            self.assertEqual(cfg.active_watermark_url, "")
+
+        # Verify HistoryListView returns sanitized JSON (not HTML 500) on unexpected DB exception
+        with patch("automation.views.SocialJob.objects.exclude", side_effect=RuntimeError("DB connection lost")):
+            resp = self.client.get("/api/history/")
+        self.assertEqual(resp.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        data = resp.json()
+        self.assertIn("RuntimeError: DB connection lost", data["error"])
+        self.assertEqual(data["sync_errors"][0]["code"], 500)
+
 class JWTAuthenticationTests(TestCase):
     def setUp(self):
         self.client = APIClient()

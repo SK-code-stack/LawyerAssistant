@@ -134,18 +134,22 @@ class GlobalRateLimitConfig(models.Model):
     @classmethod
     def get_config(cls):
         """Returns the singleton config instance, creating it if not present."""
-        config, _ = cls.objects.get_or_create(
-            pk=1,
-            defaults={
-                'daily_video_limit': 1,
-                'daily_post_limit': 1,
-                'advocate_name': getattr(settings, 'ADVOCATE_NAME', 'Rana Shujaa Farooq Adv.'),
-                'advocate_title': getattr(settings, 'ADVOCATE_TITLE', 'Advocates & Legal Consultants · High Court Bar Association Lahore'),
-                'advocate_phone': getattr(settings, 'ADVOCATE_PHONE', '+92 300 1234567'),
-                'advocate_chambers': getattr(settings, 'ADVOCATE_CHAMBERS', '4-Turner Road, Near High Court, Lahore'),
-            }
-        )
-        return config
+        from django.db.utils import OperationalError, ProgrammingError
+        defaults = {
+            'daily_video_limit': 1,
+            'daily_post_limit': 1,
+            'advocate_name': getattr(settings, 'ADVOCATE_NAME', 'Rana Shujaa Farooq Adv.'),
+            'advocate_title': getattr(settings, 'ADVOCATE_TITLE', 'Advocates & Legal Consultants · High Court Bar Association Lahore'),
+            'advocate_phone': getattr(settings, 'ADVOCATE_PHONE', '+92 300 1234567'),
+            'advocate_chambers': getattr(settings, 'ADVOCATE_CHAMBERS', '4-Turner Road, Near High Court, Lahore'),
+        }
+        try:
+            config, _ = cls.objects.get_or_create(pk=1, defaults=defaults)
+            return config
+        except (ProgrammingError, OperationalError):
+            config, _ = cls.objects.defer('active_watermark_url').get_or_create(pk=1, defaults=defaults)
+            config.__dict__['active_watermark_url'] = ''
+            return config
 
 
 class SocialJob(models.Model):

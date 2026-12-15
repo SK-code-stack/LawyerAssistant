@@ -581,13 +581,38 @@ class HistoryListView(APIView):
     3. Returns records, server-computed totals, sync_errors, and synced_at.
     """
     def get(self, request):
+        try:
+            return self._get_impl(request)
+        except Exception as exc:
+            logger.exception("Unhandled error in HistoryListView.get: %s", exc)
+            safe_msg = f"{type(exc).__name__}: {str(exc)[:180]}"
+            return Response(
+                {
+                    'error': safe_msg,
+                    'records': [],
+                    'sync_errors': [
+                        {
+                            'platform': 'meta',
+                            'kind': 'exception',
+                            'code': 500,
+                            'message': safe_msg,
+                        }
+                    ],
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def _get_impl(self, request):
         from datetime import timedelta
         from django.db.models import Q
 
         cutoff = MetaService.get_history_start_date()
         # Remove any legacy seeded dummy history records and any history created or published before 4 Dec 2026
-        SocialJob.objects.filter(job_code__in=['HIST-101', 'HIST-102', 'HIST-103', 'HIST-104']).delete()
-        SocialJob.objects.filter(Q(created_at__lt=cutoff) | Q(published_at__lt=cutoff)).delete()
+        try:
+            SocialJob.objects.filter(job_code__in=['HIST-101', 'HIST-102', 'HIST-103', 'HIST-104']).delete()
+            SocialJob.objects.filter(Q(created_at__lt=cutoff) | Q(published_at__lt=cutoff)).delete()
+        except Exception as e:
+            logger.warning("History cutoff cleanup skipped: %s", e)
 
         force_sync = request.query_params.get('sync') == '1'
         now = timezone.now()
@@ -600,7 +625,15 @@ class HistoryListView(APIView):
         insights_status_map: dict[str, dict] = {}
 
         # Finalize any in-flight Instagram Reel containers
-        for pending_ig_job in SocialJob.objects.filter(status='processing', ig_container_id__isnull=False).exclude(ig_container_id='')[:3]:
+        try:
+            pending_ig_jobs = list(
+                SocialJob.objects.filter(status='processing', ig_container_id__isnull=False)
+                .exclude(ig_container_id='')[:3]
+            )
+        except Exception as e:
+            logger.warning("IG container query skipped: %s", e)
+            pending_ig_jobs = []
+        for pending_ig_job in pending_ig_jobs:
             try:
                 MetaService.check_and_publish_ig_container(pending_ig_job)
             except Exception as e:
