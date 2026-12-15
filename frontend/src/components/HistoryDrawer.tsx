@@ -224,8 +224,13 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   };
   const getPostViews = (r: HistoryRecord): number => {
     const slice = getActivePlatformSlice(r);
-    if (slice && (slice.views !== undefined || slice.reach !== undefined)) {
-      return parseMetricNumber(slice.views) || parseMetricNumber(slice.reach);
+    if (slice) {
+      return (
+        parseMetricNumber(slice.views) ||
+        parseMetricNumber((slice as any).plays) ||
+        parseMetricNumber((slice as any).impressions) ||
+        parseMetricNumber(slice.reach)
+      );
     }
     return parseMetricNumber(r.views) || parseMetricNumber(r.reach);
   };

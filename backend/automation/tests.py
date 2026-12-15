@@ -1097,6 +1097,80 @@ class AutomationIntegrationTests(TestCase):
         self.assertIn("RuntimeError: DB connection lost", data["error"])
         self.assertEqual(data["sync_errors"][0]["code"], 500)
 
+    def test_individual_instagram_and_facebook_post_views_sync(self):
+        """
+        Tests individual post Views sync for Instagram (views/plays/impressions + saves)
+        and Facebook (post_video_views + total_video_views), plus per-platform serializer metrics.
+        """
+        from automation.models import PublishingLog
+        from automation.services.meta_service import MetaService
+        from automation.serializers import HistoryRecordSerializer
+
+        job = SocialJob.objects.create(
+            job_code="JOB-VIEWS-BOTH",
+            transcript="Bail jurisprudence reel",
+            detected_topic="Pre-Arrest Bail",
+            status="published",
+            format="reel",
+            platform="both",
+        )
+        fb_log = PublishingLog.objects.create(
+            job=job, platform="facebook", meta_post_id="12345_67890", status="success", response_payload={}
+        )
+        ig_log = PublishingLog.objects.create(
+            job=job, platform="instagram", meta_post_id="ig_98765", status="success", response_payload={}
+        )
+
+        def fake_graph_get(path, params, token, job_id="", quiet_unsupported=False):
+            metric = params.get("metric", "")
+            fields = params.get("fields", "")
+            # Facebook Page Post node
+            if path == "12345_67890":
+                if "reactions" in fields:
+                    return True, {"reactions": {"summary": {"total_count": 15}}}, None
+                if "comments" in fields:
+                    return True, {"comments": {"summary": {"total_count": 3}}}, None
+                if "shares" in fields:
+                    return True, {"shares": {"count": 2}}, None
+            if path == "12345_67890/insights":
+                if metric == "post_media_view":
+                    return False, {}, {"code": 100, "message": "Unsupported"}
+                if metric == "post_video_views":
+                    return True, {"data": [{"values": [{"value": 240}]}]}, None
+                if metric == "post_total_media_view_unique":
+                    return True, {"data": [{"values": [{"value": 180}]}]}, None
+            # Instagram Media node
+            if path == "ig_98765":
+                return True, {"like_count": 30, "comments_count": 5}, None
+            if path == "ig_98765/insights":
+                if metric == "views":
+                    return False, {}, {"code": 100, "message": "Unsupported"}
+                if metric == "plays":
+                    return True, {"data": [{"values": [{"value": 510}]}]}, None
+                if metric == "reach":
+                    return True, {"data": [{"values": [{"value": 400}]}]}, None
+                if metric == "saved":
+                    return True, {"data": [{"values": [{"value": 9}]}]}, None
+                return False, {}, {"code": 100, "message": "Unsupported"}
+            return False, {}, None
+
+        with patch("automation.services.meta_service.MetaService._get_credentials", return_value=("12345", "tok", "ig_1")), \
+             patch("automation.services.meta_service.MetaService._resolve_page_access_token", return_value="tok"), \
+             patch("automation.services.meta_service.MetaService._graph_get", side_effect=fake_graph_get):
+            res = MetaService.sync_job_engagement(job)
+
+        self.assertTrue(res["updated"])
+        self.assertEqual(res["insights_status"], "ok")
+        job.refresh_from_db()
+        self.assertEqual(job.views, "750")  # 240 FB + 510 IG
+        self.assertEqual(job.likes, 45)     # 15 FB + 30 IG
+
+        serialized = HistoryRecordSerializer(job).data
+        self.assertEqual(serialized["platformMetrics"]["facebook"]["views"], 240)
+        self.assertEqual(serialized["platformMetrics"]["instagram"]["views"], 510)
+        self.assertEqual(serialized["platformMetrics"]["instagram"]["plays"], 510)
+        self.assertEqual(serialized["platformMetrics"]["instagram"]["saves"], 9)
+
 class JWTAuthenticationTests(TestCase):
     def setUp(self):
         self.client = APIClient()

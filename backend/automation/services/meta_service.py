@@ -831,8 +831,8 @@ class MetaService:
                             log_vals['shares'] = val
                             add_source('shares', f"graph:/{page_post_id}?fields=shares")
 
-                        # Views on Page Post node: post_media_view -> post_impressions
-                        for metric_name in ('post_media_view', 'post_impressions'):
+                        # Views on Page Post node: post_media_view -> post_video_views -> post_impressions
+                        for metric_name in ('post_media_view', 'post_video_views', 'post_impressions'):
                             i_path = f"{page_post_id}/insights"
                             i_params = {'metric': metric_name}
                             i_ok, i_data, i_err = cls._graph_get(i_path, i_params, token, job_id=job.job_code, quiet_unsupported=True)
@@ -922,9 +922,9 @@ class MetaService:
                                 log_vals['shares'] = val
                                 add_source('shares', f"graph:/{derived_page_post_id}?fields=shares")
 
-                        # Views on Video node: video_insights (total_video_impressions -> total_video_views) -> plain views
+                        # Views on Video node: video_insights (total_video_views -> total_video_impressions -> post_video_views) -> plain views
                         fb_video_views_found = False
-                        for metric_name in ('total_video_impressions', 'total_video_views'):
+                        for metric_name in ('total_video_views', 'total_video_impressions', 'post_video_views'):
                             vi_path = f"{video_id}/video_insights"
                             vi_params = {'metric': metric_name}
                             vi_ok, vi_data, vi_err = cls._graph_get(
@@ -995,7 +995,10 @@ class MetaService:
                             add_source('comments', f"graph:/{post_id}?fields=comments_count")
 
                     # b) Insights: each metric in its own request; stop immediately on permission/token error
-                    for metric_name in ('reach', 'views', 'shares', 'saved', 'total_interactions'):
+                    ig_views_found = False
+                    for metric_name in ('reach', 'views', 'plays', 'impressions', 'shares', 'saved'):
+                        if metric_name in ('plays', 'impressions') and ig_views_found:
+                            continue
                         ins_path = f"{post_id}/insights"
                         ins_params = {'metric': metric_name}
                         ins_ok, ins_data, ins_err = cls._graph_get(
@@ -1015,16 +1018,21 @@ class MetaService:
                                     has_reach = True
                                     log_vals['reach'] = val
                                     add_source('reach', f"graph:/{ins_path}?metric=reach")
-                                elif metric_name == 'views':
+                                elif metric_name in ('views', 'plays', 'impressions'):
                                     total_views += val
                                     has_views = True
+                                    ig_views_found = True
                                     log_vals['views'] = val
-                                    add_source('views', f"graph:/{ins_path}?metric=views")
+                                    if metric_name != 'views':
+                                        log_vals[metric_name] = val
+                                    add_source('views', f"graph:/{ins_path}?metric={metric_name}")
                                 elif metric_name == 'shares':
                                     total_shares += val
                                     has_shares = True
                                     log_vals['shares'] = val
                                     add_source('shares', f"graph:/{ins_path}?metric=shares")
+                                elif metric_name == 'saved':
+                                    log_vals['saves'] = val
 
             if not debug and log_vals:
                 payload_copy = dict(log.response_payload) if isinstance(log.response_payload, dict) else {}
