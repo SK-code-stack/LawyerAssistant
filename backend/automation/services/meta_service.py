@@ -659,6 +659,7 @@ class MetaService:
         return None
 
     PERMISSION_ERROR_CODES = {10, 200, 190, 3}
+    RATE_LIMIT_CODES = {4, 17, 32, 613}
 
     @classmethod
     def _is_permission_error(cls, err_info: dict | None) -> bool:
@@ -666,11 +667,27 @@ class MetaService:
             return False
         return err_info.get('code') in cls.PERMISSION_ERROR_CODES or err_info.get('status') in (401, 403)
 
+    @classmethod
+    def _is_rate_limit_error(cls, err_info: dict | None) -> bool:
+        if not err_info:
+            return False
+        return err_info.get('code') in cls.RATE_LIMIT_CODES or err_info.get('status') == 429
+
     @staticmethod
     def _build_structured_error(job_code: str, platform: str, err_info: dict, default_needs: str) -> dict:
         code = err_info.get('code')
-        kind = 'token' if code == 190 else ('permission' if code in (10, 200, 3) or err_info.get('status') in (401, 403) else 'api')
-        needs = 'valid Meta access token' if code == 190 else default_needs
+        if code in (4, 17, 32, 613) or err_info.get('status') == 429:
+            kind = 'rate_limit'
+            needs = 'Meta API rate limit reached; retry shortly'
+        elif code == 190 or err_info.get('status') == 401:
+            kind = 'token'
+            needs = 'valid Meta access token'
+        elif code in (10, 200, 3) or err_info.get('status') == 403:
+            kind = 'permission'
+            needs = default_needs
+        else:
+            kind = 'api'
+            needs = default_needs
         return {
             'job_id': job_code,
             'platform': platform,
@@ -737,6 +754,7 @@ class MetaService:
             'shares': [],
             'views': [],
             'reach': [],
+            'impressions': [],
         }
 
         def add_source(metric: str, source_str: str):
@@ -831,13 +849,13 @@ class MetaService:
                             log_vals['shares'] = val
                             add_source('shares', f"graph:/{page_post_id}?fields=shares")
 
-                        # Views on Page Post node: post_media_view -> post_video_views -> post_impressions
-                        for metric_name in ('post_media_view', 'post_video_views', 'post_impressions'):
+                        # Views on Page Post node: post_media_view -> post_video_views (do NOT mix impressions into views)
+                        for metric_name in ('post_media_view', 'post_video_views'):
                             i_path = f"{page_post_id}/insights"
                             i_params = {'metric': metric_name}
                             i_ok, i_data, i_err = cls._graph_get(i_path, i_params, token, job_id=job.job_code, quiet_unsupported=True)
                             record_call('facebook', f'insights_{metric_name}', i_path, i_params, i_ok, i_data, i_err)
-                            if cls._is_permission_error(i_err):
+                            if cls._is_permission_error(i_err) or cls._is_rate_limit_error(i_err):
                                 errors.append(cls._build_structured_error(job.job_code, 'facebook', i_err, 'read_insights'))
                                 fb_perm_stopped = True
                                 break
@@ -852,6 +870,20 @@ class MetaService:
 
                         if fb_perm_stopped:
                             continue
+
+                        # Impressions on Page Post node (stored separately from Views)
+                        imp_path = f"{page_post_id}/insights"
+                        imp_params = {'metric': 'post_impressions'}
+                        imp_ok, imp_data, imp_err = cls._graph_get(imp_path, imp_params, token, job_id=job.job_code, quiet_unsupported=True)
+                        record_call('facebook', 'insights_post_impressions', imp_path, imp_params, imp_ok, imp_data, imp_err)
+                        if cls._is_permission_error(imp_err) or cls._is_rate_limit_error(imp_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', imp_err, 'read_insights'))
+                            continue
+                        if imp_ok:
+                            val = cls._extract_insight_value(imp_data)
+                            if val is not None:
+                                log_vals['impressions'] = val
+                                add_source('impressions', f"graph:/{imp_path}?metric=post_impressions")
 
                         # Reach on Page Post node: post_total_media_view_unique -> post_impressions_unique
                         for metric_name in ('post_total_media_view_unique', 'post_impressions_unique'):
@@ -922,28 +954,47 @@ class MetaService:
                                 log_vals['shares'] = val
                                 add_source('shares', f"graph:/{derived_page_post_id}?fields=shares")
 
-                        # Views on Video node: video_insights (total_video_views -> total_video_impressions -> post_video_views) -> plain views
+                        # Views on Video node: video_insights total_video_views -> derived page post views -> plain views field
                         fb_video_views_found = False
-                        for metric_name in ('total_video_views', 'total_video_impressions', 'post_video_views'):
-                            vi_path = f"{video_id}/video_insights"
-                            vi_params = {'metric': metric_name}
-                            vi_ok, vi_data, vi_err = cls._graph_get(
-                                vi_path, vi_params, token, job_id=job.job_code, quiet_unsupported=True
-                            )
-                            record_call('facebook', f'video_insights_{metric_name}', vi_path, vi_params, vi_ok, vi_data, vi_err)
-                            if cls._is_permission_error(vi_err):
-                                errors.append(cls._build_structured_error(job.job_code, 'facebook', vi_err, 'read_insights'))
-                                fb_perm_stopped = True
-                                break
-                            if vi_ok:
-                                val = cls._extract_insight_value(vi_data)
-                                if val is not None:
-                                    total_views += val
-                                    has_views = True
-                                    fb_video_views_found = True
-                                    log_vals['views'] = val
-                                    add_source('views', f"graph:/{vi_path}?metric={metric_name}")
+                        vi_path = f"{video_id}/video_insights"
+                        vi_params = {'metric': 'total_video_views'}
+                        vi_ok, vi_data, vi_err = cls._graph_get(
+                            vi_path, vi_params, token, job_id=job.job_code, quiet_unsupported=True
+                        )
+                        record_call('facebook', 'video_insights_total_video_views', vi_path, vi_params, vi_ok, vi_data, vi_err)
+                        if cls._is_permission_error(vi_err) or cls._is_rate_limit_error(vi_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', vi_err, 'read_insights'))
+                            fb_perm_stopped = True
+                        elif vi_ok:
+                            val = cls._extract_insight_value(vi_data)
+                            if val is not None:
+                                total_views += val
+                                has_views = True
+                                fb_video_views_found = True
+                                log_vals['views'] = val
+                                add_source('views', f"graph:/{vi_path}?metric=total_video_views")
+
+                        if not fb_video_views_found and not fb_perm_stopped and derived_page_post_id:
+                            for metric_name in ('post_media_view', 'post_video_views'):
+                                dp_path = f"{derived_page_post_id}/insights"
+                                dp_params = {'metric': metric_name}
+                                dp_ok, dp_data, dp_err = cls._graph_get(
+                                    dp_path, dp_params, token, job_id=job.job_code, quiet_unsupported=True
+                                )
+                                record_call('facebook', f'derived_insights_{metric_name}', dp_path, dp_params, dp_ok, dp_data, dp_err)
+                                if cls._is_permission_error(dp_err) or cls._is_rate_limit_error(dp_err):
+                                    errors.append(cls._build_structured_error(job.job_code, 'facebook', dp_err, 'read_insights'))
+                                    fb_perm_stopped = True
                                     break
+                                if dp_ok:
+                                    val = cls._extract_insight_value(dp_data)
+                                    if val is not None:
+                                        total_views += val
+                                        has_views = True
+                                        fb_video_views_found = True
+                                        log_vals['views'] = val
+                                        add_source('views', f"graph:/{dp_path}?metric={metric_name}")
+                                        break
 
                         if not fb_video_views_found and video_plain_views is not None:
                             total_views += video_plain_views
@@ -953,6 +1004,21 @@ class MetaService:
 
                         if fb_perm_stopped:
                             continue
+
+                        # Impressions on Video node (stored separately from Views)
+                        vi_imp_params = {'metric': 'total_video_impressions'}
+                        vi_imp_ok, vi_imp_data, vi_imp_err = cls._graph_get(
+                            vi_path, vi_imp_params, token, job_id=job.job_code, quiet_unsupported=True
+                        )
+                        record_call('facebook', 'video_insights_total_video_impressions', vi_path, vi_imp_params, vi_imp_ok, vi_imp_data, vi_imp_err)
+                        if cls._is_permission_error(vi_imp_err) or cls._is_rate_limit_error(vi_imp_err):
+                            errors.append(cls._build_structured_error(job.job_code, 'facebook', vi_imp_err, 'read_insights'))
+                            continue
+                        if vi_imp_ok:
+                            val = cls._extract_insight_value(vi_imp_data)
+                            if val is not None:
+                                log_vals['impressions'] = val
+                                add_source('impressions', f"graph:/{vi_path}?metric=total_video_impressions")
 
                         # Reach on Video node: video_insights total_video_impressions_unique
                         vi_path = f"{video_id}/video_insights"
@@ -994,18 +1060,16 @@ class MetaService:
                             log_vals['comments'] = val
                             add_source('comments', f"graph:/{post_id}?fields=comments_count")
 
-                    # b) Insights: each metric in its own request; stop immediately on permission/token error
+                    # b) Insights: each metric in its own request; keep views, plays, impressions, reach, shares, saved separate
                     ig_views_found = False
-                    for metric_name in ('reach', 'views', 'plays', 'impressions', 'shares', 'saved'):
-                        if metric_name in ('plays', 'impressions') and ig_views_found:
-                            continue
+                    for metric_name in ('views', 'plays', 'impressions', 'reach', 'shares', 'saved'):
                         ins_path = f"{post_id}/insights"
                         ins_params = {'metric': metric_name}
                         ins_ok, ins_data, ins_err = cls._graph_get(
                             ins_path, ins_params, page_token, job_id=job.job_code, quiet_unsupported=True
                         )
                         record_call('instagram', f'insights_{metric_name}', ins_path, ins_params, ins_ok, ins_data, ins_err)
-                        if cls._is_permission_error(ins_err):
+                        if cls._is_permission_error(ins_err) or cls._is_rate_limit_error(ins_err):
                             errors.append(
                                 cls._build_structured_error(job.job_code, 'instagram', ins_err, 'instagram_manage_insights')
                             )
@@ -1013,19 +1077,28 @@ class MetaService:
                         if ins_ok:
                             val = cls._extract_insight_value(ins_data)
                             if val is not None:
-                                if metric_name == 'reach':
-                                    total_reach += val
-                                    has_reach = True
-                                    log_vals['reach'] = val
-                                    add_source('reach', f"graph:/{ins_path}?metric=reach")
-                                elif metric_name in ('views', 'plays', 'impressions'):
+                                if metric_name == 'views':
                                     total_views += val
                                     has_views = True
                                     ig_views_found = True
                                     log_vals['views'] = val
-                                    if metric_name != 'views':
-                                        log_vals[metric_name] = val
-                                    add_source('views', f"graph:/{ins_path}?metric={metric_name}")
+                                    add_source('views', f"graph:/{ins_path}?metric=views")
+                                elif metric_name == 'plays':
+                                    log_vals['plays'] = val
+                                    if not ig_views_found:
+                                        total_views += val
+                                        has_views = True
+                                        ig_views_found = True
+                                        log_vals['views'] = val
+                                        add_source('views', f"graph:/{ins_path}?metric=plays")
+                                elif metric_name == 'impressions':
+                                    log_vals['impressions'] = val
+                                    add_source('impressions', f"graph:/{ins_path}?metric=impressions")
+                                elif metric_name == 'reach':
+                                    total_reach += val
+                                    has_reach = True
+                                    log_vals['reach'] = val
+                                    add_source('reach', f"graph:/{ins_path}?metric=reach")
                                 elif metric_name == 'shares':
                                     total_shares += val
                                     has_shares = True
@@ -1034,11 +1107,24 @@ class MetaService:
                                 elif metric_name == 'saved':
                                     log_vals['saves'] = val
 
-            if not debug and log_vals:
+            if not debug:
                 payload_copy = dict(log.response_payload) if isinstance(log.response_payload, dict) else {}
-                existing_metrics = dict(payload_copy.get('metrics') or {})
-                existing_metrics.update(log_vals)
-                payload_copy['metrics'] = existing_metrics
+                if log_vals:
+                    existing_metrics = dict(payload_copy.get('metrics') or {})
+                    existing_metrics.update(log_vals)
+                    payload_copy['metrics'] = existing_metrics
+                payload_copy['metrics_updated_at'] = timezone.now().isoformat()
+                plat_errors = [e for e in errors if e.get('platform') == log.platform]
+                if 'views' in log_vals or 'reach' in log_vals:
+                    payload_copy['metrics_status'] = 'available'
+                    payload_copy['metrics_needs'] = ''
+                elif any(e.get('kind') in ('permission', 'token') for e in plat_errors):
+                    payload_copy['metrics_status'] = 'permission_missing'
+                    payload_copy['metrics_needs'] = ', '.join(sorted({e.get('needs', '') for e in plat_errors if e.get('needs')}))
+                elif plat_errors:
+                    payload_copy['metrics_status'] = 'error'
+                else:
+                    payload_copy['metrics_status'] = 'unavailable'
                 log.response_payload = payload_copy
                 log.save(update_fields=['response_payload'])
 
@@ -1337,11 +1423,17 @@ class MetaService:
         return datetime(2026, 12, 4, 0, 0, 0, tzinfo=ZoneInfo('Asia/Karachi'))
 
     @classmethod
-    def sync_recent_meta_posts(cls, limit: int = 10, errors_out: list[dict] | None = None) -> int:
+    def sync_recent_meta_posts(
+        cls,
+        limit: int = 25,
+        errors_out: list[dict] | None = None,
+        max_pages: int = 5,
+    ) -> int:
         """
-        Fetches recent published posts/reels from the connected Facebook Page and
-        Instagram account (from 4 Dec 2026 onward) and imports any missing ones
-        into SocialJob + PublishingLog.
+        Fetches published posts/reels from the connected Facebook Page and
+        Instagram account (from 4 Dec 2026 onward) with pagination support,
+        imports missing ones into SocialJob + PublishingLog, and updates
+        engagement fields on existing ones.
         """
         page_id, page_token, ig_user_id = cls._get_credentials()
         if not page_token:
@@ -1350,44 +1442,48 @@ class MetaService:
         cutoff_dt = cls.get_history_start_date()
         imported = 0
 
-        # 1. Import from Instagram Business/Creator Account
+        def _update_log_metrics(log_obj: PublishingLog, metrics_delta: dict):
+            if not metrics_delta:
+                return
+            payload_copy = dict(log_obj.response_payload) if isinstance(log_obj.response_payload, dict) else {}
+            existing_metrics = dict(payload_copy.get('metrics') or {})
+            existing_metrics.update(metrics_delta)
+            payload_copy['metrics'] = existing_metrics
+            log_obj.response_payload = payload_copy
+            log_obj.save(update_fields=['response_payload'])
+
+        # 1. Import/update from Instagram Business/Creator Account (paginated)
         if ig_user_id:
             try:
-                resp = requests.get(
-                    f"{cls.BASE_URL}/{ig_user_id}/media",
-                    params={
-                        'fields': 'id,caption,media_type,media_product_type,media_url,permalink,timestamp,like_count,comments_count',
-                        'limit': limit,
-                        'access_token': page_token,
-                    },
-                    timeout=15,
-                )
-                if resp.ok:
-                    for item in resp.json().get('data', []):
+                next_url: str | None = f"{cls.BASE_URL}/{ig_user_id}/media"
+                next_params: dict | None = {
+                    'fields': 'id,caption,media_type,media_product_type,media_url,permalink,timestamp,like_count,comments_count',
+                    'limit': limit,
+                    'access_token': page_token,
+                }
+                for _page in range(max_pages):
+                    if not next_url:
+                        break
+                    resp = requests.get(next_url, params=next_params, timeout=15)
+                    next_params = None  # paging.next already embeds query params
+                    if not resp.ok:
+                        if errors_out is not None:
+                            errors_out.append({
+                                'job_id': 'import',
+                                'platform': 'instagram',
+                                'code': resp.status_code,
+                                'kind': 'rate_limit' if resp.status_code == 429 else ('token' if resp.status_code in (400, 401) else 'api'),
+                                'message': (resp.text or f'HTTP {resp.status_code}')[:180],
+                            })
+                        break
+
+                    body = resp.json()
+                    hit_cutoff = False
+                    for item in body.get('data', []):
                         ig_id = str(item.get('id') or '').strip()
                         if not ig_id:
                             continue
 
-                        existing_log = PublishingLog.objects.select_related('job').filter(
-                            platform='instagram', meta_post_id=ig_id
-                        ).first()
-                        if existing_log and existing_log.job:
-                            ejob = existing_log.job
-                            update_fields = []
-                            if item.get('like_count') is not None:
-                                ejob.likes = int(item['like_count'])
-                                update_fields.append('likes')
-                            if item.get('comments_count') is not None:
-                                ejob.comments = int(item['comments_count'])
-                                update_fields.append('comments')
-                            if update_fields:
-                                update_fields.append('updated_at')
-                                ejob.save(update_fields=update_fields)
-                            continue
-
-                        caption = (item.get('caption') or '').strip()
-                        first_line = caption.splitlines()[0][:120] if caption else 'Instagram Legal Publication'
-                        is_vid = item.get('media_type') == 'VIDEO' or item.get('media_product_type') == 'REELS'
                         ts_str = item.get('timestamp')
                         pub_dt = timezone.now()
                         if ts_str:
@@ -1396,8 +1492,34 @@ class MetaService:
                             except Exception:
                                 pass
                         if pub_dt < cutoff_dt:
+                            hit_cutoff = True
                             continue
 
+                        existing_log = PublishingLog.objects.select_related('job').filter(
+                            platform='instagram', meta_post_id=ig_id
+                        ).first()
+                        if existing_log and existing_log.job:
+                            ejob = existing_log.job
+                            if ejob.status != 'deleted':
+                                update_fields = []
+                                log_delta: dict[str, int] = {}
+                                if item.get('like_count') is not None:
+                                    ejob.likes = int(item['like_count'])
+                                    log_delta['likes'] = ejob.likes
+                                    update_fields.append('likes')
+                                if item.get('comments_count') is not None:
+                                    ejob.comments = int(item['comments_count'])
+                                    log_delta['comments'] = ejob.comments
+                                    update_fields.append('comments')
+                                if update_fields:
+                                    update_fields.append('updated_at')
+                                    ejob.save(update_fields=update_fields)
+                                _update_log_metrics(existing_log, log_delta)
+                            continue
+
+                        caption = (item.get('caption') or '').strip()
+                        first_line = caption.splitlines()[0][:120] if caption else 'Instagram Legal Publication'
+                        is_vid = item.get('media_type') == 'VIDEO' or item.get('media_product_type') == 'REELS'
                         permalink = item.get('permalink') or ''
                         job = SocialJob.objects.create(
                             transcript=first_line,
@@ -1427,36 +1549,55 @@ class MetaService:
                         )
                         cls.sync_job_engagement(job)
                         imported += 1
-                elif errors_out is not None:
-                    errors_out.append({
-                        'job_id': 'import',
-                        'platform': 'instagram',
-                        'code': resp.status_code,
-                        'kind': 'token' if resp.status_code in (400, 401) else 'api',
-                        'message': (resp.text or f'HTTP {resp.status_code}')[:180],
-                    })
+
+                    next_url = (body.get('paging') or {}).get('next') if not hit_cutoff else None
             except Exception as e:
                 print(f"Instagram history import warning: {e}")
                 if errors_out is not None:
                     errors_out.append({'job_id': 'import', 'platform': 'instagram', 'kind': 'exception', 'message': str(e)[:180]})
 
-        # 2. Import from Facebook Page
+        # 2. Import/update from Facebook Page (published_posts + videos, paginated)
         if page_id:
             try:
                 token = cls._resolve_page_access_token(page_id, page_token)
-                resp = requests.get(
-                    f"{cls.BASE_URL}/{page_id}/published_posts",
-                    params={
-                        'fields': 'id,message,created_time,permalink_url,reactions.summary(total_count),comments.summary(total_count),shares',
-                        'limit': limit,
-                        'access_token': token,
-                    },
-                    timeout=15,
-                )
-                if resp.ok:
-                    for item in resp.json().get('data', []):
+                next_url = f"{cls.BASE_URL}/{page_id}/published_posts"
+                next_params = {
+                    'fields': 'id,message,created_time,permalink_url,reactions.summary(total_count),comments.summary(total_count),shares',
+                    'limit': limit,
+                    'access_token': token,
+                }
+                for _page in range(max_pages):
+                    if not next_url:
+                        break
+                    resp = requests.get(next_url, params=next_params, timeout=15)
+                    next_params = None
+                    if not resp.ok:
+                        if errors_out is not None:
+                            errors_out.append({
+                                'job_id': 'import',
+                                'platform': 'facebook',
+                                'code': resp.status_code,
+                                'kind': 'rate_limit' if resp.status_code == 429 else ('token' if resp.status_code in (400, 401) else 'api'),
+                                'message': (resp.text or f'HTTP {resp.status_code}')[:180],
+                            })
+                        break
+
+                    body = resp.json()
+                    hit_cutoff = False
+                    for item in body.get('data', []):
                         fb_id = str(item.get('id') or '').strip()
                         if not fb_id:
+                            continue
+
+                        ts_str = item.get('created_time')
+                        pub_dt = timezone.now()
+                        if ts_str:
+                            try:
+                                pub_dt = datetime.fromisoformat(ts_str.replace('Z', '+00:00'))
+                            except Exception:
+                                pass
+                        if pub_dt < cutoff_dt:
+                            hit_cutoff = True
                             continue
 
                         likes_cnt = (item.get('reactions') or {}).get('summary', {}).get('total_count')
@@ -1468,38 +1609,31 @@ class MetaService:
                         ).first()
                         if existing_log and existing_log.job:
                             ejob = existing_log.job
-                            update_fields = []
-                            if likes_cnt is not None:
-                                ejob.likes = int(likes_cnt)
-                                update_fields.append('likes')
-                            if comments_cnt is not None:
-                                ejob.comments = int(comments_cnt)
-                                update_fields.append('comments')
-                            if shares_cnt is not None:
-                                ejob.shares = int(shares_cnt)
-                                update_fields.append('shares')
-                            if update_fields:
-                                update_fields.append('updated_at')
-                                ejob.save(update_fields=update_fields)
+                            if ejob.status != 'deleted':
+                                update_fields = []
+                                log_delta = {}
+                                if likes_cnt is not None:
+                                    ejob.likes = int(likes_cnt)
+                                    log_delta['likes'] = ejob.likes
+                                    update_fields.append('likes')
+                                if comments_cnt is not None:
+                                    ejob.comments = int(comments_cnt)
+                                    log_delta['comments'] = ejob.comments
+                                    update_fields.append('comments')
+                                if shares_cnt is not None:
+                                    ejob.shares = int(shares_cnt)
+                                    log_delta['shares'] = ejob.shares
+                                    update_fields.append('shares')
+                                if update_fields:
+                                    update_fields.append('updated_at')
+                                    ejob.save(update_fields=update_fields)
+                                _update_log_metrics(existing_log, log_delta)
                             continue
 
                         msg = (item.get('message') or '').strip()
                         first_line = msg.splitlines()[0][:120] if msg else 'Facebook Legal Publication'
                         permalink = item.get('permalink_url') or f"https://www.facebook.com/{fb_id}"
                         is_vid = '/videos/' in permalink or '/reel/' in permalink
-                        ts_str = item.get('created_time')
-                        pub_dt = timezone.now()
-                        if ts_str:
-                            try:
-                                pub_dt = datetime.fromisoformat(ts_str.replace('Z', '+00:00'))
-                            except Exception:
-                                pass
-                        if pub_dt < cutoff_dt:
-                            continue
-
-                        likes_cnt = int(item.get('reactions', {}).get('summary', {}).get('total_count') or 0)
-                        comments_cnt = int(item.get('comments', {}).get('summary', {}).get('total_count') or 0)
-                        shares_cnt = int(item.get('shares', {}).get('count') or 0)
 
                         job = SocialJob.objects.create(
                             transcript=first_line,
@@ -1516,9 +1650,9 @@ class MetaService:
                             media_type='video' if is_vid else 'image',
                             published_at=pub_dt,
                             post_url=permalink,
-                            likes=likes_cnt,
-                            comments=comments_cnt,
-                            shares=shares_cnt,
+                            likes=int(likes_cnt or 0),
+                            comments=int(comments_cnt or 0),
+                            shares=int(shares_cnt or 0),
                         )
                         PublishingLog.objects.create(
                             job=job,
@@ -1529,14 +1663,8 @@ class MetaService:
                         )
                         cls.sync_job_engagement(job)
                         imported += 1
-                elif errors_out is not None:
-                    errors_out.append({
-                        'job_id': 'import',
-                        'platform': 'facebook',
-                        'code': resp.status_code,
-                        'kind': 'token' if resp.status_code in (400, 401) else 'api',
-                        'message': (resp.text or f'HTTP {resp.status_code}')[:180],
-                    })
+
+                    next_url = (body.get('paging') or {}).get('next') if not hit_cutoff else None
             except Exception as e:
                 print(f"Facebook history import warning: {e}")
                 if errors_out is not None:

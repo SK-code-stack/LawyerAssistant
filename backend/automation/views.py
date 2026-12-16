@@ -642,7 +642,7 @@ class HistoryListView(APIView):
         if should_sync_meta:
             try:
                 import_errors: list[dict] = []
-                MetaService.sync_recent_meta_posts(limit=10, errors_out=import_errors)
+                MetaService.sync_recent_meta_posts(limit=25, errors_out=import_errors, max_pages=5)
                 sync_errors.extend(import_errors)
             except Exception as e:
                 logger.exception("Meta history import failed: %s", e)
@@ -740,32 +740,89 @@ class HistoryListView(APIView):
         serializer = HistoryRecordSerializer(jobs, many=True)
         records_data = list(serializer.data)
         for rec in records_data:
-            st = insights_status_map.get(rec.get('id'), {})
-            rec['insights_status'] = st.get('insights_status', 'ok')
-            rec['needs'] = st.get('needs', '')
+            st = insights_status_map.get(rec.get('id'))
+            if st:
+                rec['insights_status'] = st.get('insights_status', 'ok')
+                rec['needs'] = st.get('needs', '')
+            else:
+                pm = rec.get('platformMetrics') or {}
+                statuses = [v.get('metrics_status') for v in pm.values() if isinstance(v, dict) and v.get('metrics_status')]
+                needs_list = [v.get('metrics_needs') for v in pm.values() if isinstance(v, dict) and v.get('metrics_needs')]
+                if 'available' in statuses:
+                    rec['insights_status'] = 'ok'
+                elif 'permission_missing' in statuses:
+                    rec['insights_status'] = 'permission_missing'
+                elif 'error' in statuses:
+                    rec['insights_status'] = 'error'
+                else:
+                    rec['insights_status'] = 'ok'
+                rec['needs'] = ', '.join(sorted({n for n in needs_list if n}))
+
+        def _empty_bucket():
+            return {
+                'views': 0,
+                'likes': 0,
+                'shares': 0,
+                'comments': 0,
+                'reach': 0,
+                'impressions': 0,
+                'saves': 0,
+                'post_count': 0,
+                'reel_count': 0,
+            }
 
         totals = {
-            'all': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
-            'instagram': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
-            'facebook': {'likes': 0, 'shares': 0, 'comments': 0, 'reach': 0},
+            'all': _empty_bucket(),
+            'instagram': _empty_bucket(),
+            'facebook': _empty_bucket(),
         }
-        for job in jobs:
-            likes_val = int(job.likes or 0)
-            shares_val = int(job.shares or 0)
-            comments_val = int(job.comments or 0)
-            views_val = _parse_metric_number(job.views) or _parse_metric_number(job.reach)
 
-            buckets = ['all']
-            if job.platform in ('instagram', 'both'):
-                buckets.append('instagram')
-            if job.platform in ('facebook', 'both'):
-                buckets.append('facebook')
+        def _add_to_bucket(bucket_name: str, m: dict, is_reel: bool, count_item: bool = True):
+            b = totals[bucket_name]
+            b['views'] += _parse_metric_number(m.get('views')) or _parse_metric_number(m.get('plays'))
+            b['likes'] += int(m.get('likes') or 0)
+            b['shares'] += int(m.get('shares') or 0)
+            b['comments'] += int(m.get('comments') or 0)
+            b['reach'] += _parse_metric_number(m.get('reach'))
+            b['impressions'] += _parse_metric_number(m.get('impressions'))
+            b['saves'] += int(m.get('saves') or 0)
+            if count_item:
+                if is_reel:
+                    b['reel_count'] += 1
+                else:
+                    b['post_count'] += 1
 
-            for b in buckets:
-                totals[b]['likes'] += likes_val
-                totals[b]['shares'] += shares_val
-                totals[b]['comments'] += comments_val
-                totals[b]['reach'] += views_val
+        for job, rec in zip(jobs, records_data):
+            if job.status != 'published':
+                continue
+            is_reel = job.format in ('reel', 'both') or job.media_type == 'video'
+            pm = rec.get('platformMetrics') or {}
+
+            if job.platform == 'both' and (pm.get('facebook') or pm.get('instagram')):
+                if pm.get('facebook'):
+                    _add_to_bucket('facebook', pm['facebook'], is_reel, count_item=True)
+                    _add_to_bucket('all', pm['facebook'], is_reel, count_item=False)
+                if pm.get('instagram'):
+                    _add_to_bucket('instagram', pm['instagram'], is_reel, count_item=True)
+                    _add_to_bucket('all', pm['instagram'], is_reel, count_item=False)
+                # Count the cross-posted campaign once in 'all'
+                if is_reel:
+                    totals['all']['reel_count'] += 1
+                else:
+                    totals['all']['post_count'] += 1
+            else:
+                plat_key = job.platform if job.platform in ('facebook', 'instagram') else None
+                plat_metrics = pm.get(plat_key) if plat_key else None
+                fallback_metrics = plat_metrics or {
+                    'views': _parse_metric_number(job.views),
+                    'likes': int(job.likes or 0),
+                    'shares': int(job.shares or 0),
+                    'comments': int(job.comments or 0),
+                    'reach': _parse_metric_number(job.reach),
+                }
+                _add_to_bucket('all', fallback_metrics, is_reel, count_item=True)
+                if plat_key:
+                    _add_to_bucket(plat_key, fallback_metrics, is_reel, count_item=True)
 
         return Response(
             {

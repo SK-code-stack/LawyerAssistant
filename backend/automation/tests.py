@@ -1359,3 +1359,278 @@ class JWTAuthenticationTests(TestCase):
             format="json",
         )
         self.assertEqual(relogin.status_code, status.HTTP_200_OK)
+
+
+class MetaViewsAndEngagementTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="meta_views_tester",
+            email="views@chambers.pk",
+            password="testpassword123",
+        )
+        self.client.force_authenticate(user=self.user)
+        self.config = GlobalRateLimitConfig.get_config()
+        self.config.meta_page_id = "111222333"
+        self.config.meta_page_access_token = "EAAG_TEST_TOKEN"
+        self.config.meta_instagram_account_id = "17841400999"
+        self.config.save()
+
+    @staticmethod
+    def _mock_resp(ok=True, status_code=200, json_data=None):
+        from unittest.mock import MagicMock
+        r = MagicMock(ok=ok, status_code=status_code)
+        r.content = b"{}"
+        r.text = ""
+        r.json.return_value = json_data if json_data is not None else {}
+        return r
+
+    def test_facebook_page_post_views_impressions_separated(self):
+        """Tests FB Page Post fetches views via post_media_view and stores post_impressions separately."""
+        from automation.models import PublishingLog
+        from automation.services.meta_service import MetaService
+
+        job = SocialJob.objects.create(
+            job_code="JOB-FBPOST-V",
+            transcript="Bail guidelines",
+            detected_topic="Bail",
+            status="published",
+            format="post",
+            platform="facebook",
+        )
+        fb_log = PublishingLog.objects.create(
+            job=job,
+            platform="facebook",
+            meta_post_id="111222333_444555",
+            status="success",
+            response_payload={"id": "111222333_444555"},
+        )
+
+        def fake_get(url, params=None, timeout=10):
+            params = params or {}
+            fields = params.get("fields", "")
+            metric = params.get("metric", "")
+            if url.endswith("/111222333"):
+                return self._mock_resp(True, 200, {"access_token": "PAGE_TOK"})
+            if "reactions.summary" in fields:
+                return self._mock_resp(True, 200, {"reactions": {"summary": {"total_count": 42}}})
+            if "comments.summary" in fields:
+                return self._mock_resp(True, 200, {"comments": {"summary": {"total_count": 7}}})
+            if fields == "shares":
+                return self._mock_resp(True, 200, {"shares": {"count": 5}})
+            if url.endswith("/111222333_444555/insights"):
+                if metric == "post_media_view":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 1250}]}]})
+                if metric == "post_impressions":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 1600}]}]})
+                if metric == "post_total_media_view_unique":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 980}]}]})
+            return self._mock_resp(False, 400, {"error": {"code": 100, "message": "Unsupported"}})
+
+        with patch("automation.services.meta_service.requests.get", side_effect=fake_get):
+            res = MetaService.sync_job_engagement(job)
+
+        self.assertTrue(res["updated"])
+        job.refresh_from_db()
+        fb_log.refresh_from_db()
+        self.assertEqual(job.likes, 42)
+        self.assertEqual(job.comments, 7)
+        self.assertEqual(job.shares, 5)
+        self.assertEqual(job.views, "1250")
+        self.assertEqual(job.reach, "980")
+        self.assertEqual(fb_log.response_payload["metrics"]["views"], 1250)
+        self.assertEqual(fb_log.response_payload["metrics"]["impressions"], 1600)
+        self.assertEqual(fb_log.response_payload["metrics_status"], "available")
+
+    def test_facebook_video_views_fallback_and_impressions(self):
+        """Tests FB Video/Reel node uses total_video_views (and fields=views fallback) without post_id errors."""
+        from automation.models import PublishingLog
+        from automation.services.meta_service import MetaService
+
+        job = SocialJob.objects.create(
+            job_code="JOB-FBVID-V",
+            transcript="Khula reel",
+            detected_topic="Khula",
+            status="published",
+            format="reel",
+            platform="facebook",
+            media_type="video",
+        )
+        fb_log = PublishingLog.objects.create(
+            job=job,
+            platform="facebook",
+            meta_post_id="999888777",
+            status="success",
+            response_payload={"id": "999888777"},
+        )
+
+        def fake_get(url, params=None, timeout=10):
+            params = params or {}
+            fields = params.get("fields", "")
+            metric = params.get("metric", "")
+            self.assertNotIn("post_id", fields)
+            if url.endswith("/111222333"):
+                return self._mock_resp(True, 200, {"access_token": "PAGE_TOK"})
+            if url.endswith("/999888777"):
+                return self._mock_resp(True, 200, {
+                    "likes": {"summary": {"total_count": 88}},
+                    "comments": {"summary": {"total_count": 12}},
+                    "views": 2800,
+                    "permalink_url": "https://www.facebook.com/111222333/videos/999888777/",
+                })
+            if url.endswith("/999888777/video_insights"):
+                if metric == "total_video_views":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 2950}]}]})
+                if metric == "total_video_impressions":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 3400}]}]})
+                if metric == "total_video_impressions_unique":
+                    return self._mock_resp(True, 200, {"data": [{"values": [{"value": 2100}]}]})
+            return self._mock_resp(True, 200, {})
+
+        with patch("automation.services.meta_service.requests.get", side_effect=fake_get):
+            res = MetaService.sync_job_engagement(job)
+
+        self.assertTrue(res["updated"])
+        job.refresh_from_db()
+        fb_log.refresh_from_db()
+        self.assertEqual(job.views, "2950")
+        self.assertEqual(job.reach, "2100")
+        self.assertEqual(fb_log.response_payload["metrics"]["impressions"], 3400)
+
+    def test_instagram_views_saves_and_permission_isolation(self):
+        """Tests IG keeps likes/comments when /insights returns code 10, and records permission_missing."""
+        from automation.models import PublishingLog
+        from automation.services.meta_service import MetaService
+
+        job = SocialJob.objects.create(
+            job_code="JOB-IG-PERM",
+            transcript="IG reel",
+            detected_topic="IG Topic",
+            status="published",
+            format="reel",
+            platform="instagram",
+            media_type="video",
+        )
+        ig_log = PublishingLog.objects.create(
+            job=job,
+            platform="instagram",
+            meta_post_id="179000111",
+            status="success",
+            response_payload={"id": "179000111"},
+        )
+
+        def fake_get(url, params=None, timeout=10):
+            if url.endswith("/179000111"):
+                return self._mock_resp(True, 200, {"like_count": 310, "comments_count": 19})
+            if url.endswith("/179000111/insights"):
+                return self._mock_resp(False, 403, {"error": {"code": 10, "message": "Permission missing"}})
+            return self._mock_resp(False, 400, {})
+
+        with patch("automation.services.meta_service.requests.get", side_effect=fake_get):
+            res = MetaService.sync_job_engagement(job)
+
+        job.refresh_from_db()
+        ig_log.refresh_from_db()
+        self.assertEqual(job.likes, 310)
+        self.assertEqual(job.comments, 19)
+        self.assertEqual(res["insights_status"], "permission_missing")
+        self.assertEqual(res["needs"], "instagram_manage_insights")
+        self.assertEqual(ig_log.response_payload["metrics_status"], "permission_missing")
+
+    def test_dual_platform_totals_reconciliation_no_double_counting(self):
+        """Tests /api/history/ totals keep FB and IG separate and totals.all == FB + IG."""
+        from automation.models import PublishingLog
+
+        job = SocialJob.objects.create(
+            job_code="JOB-BOTH-REC",
+            transcript="Cross posted reel",
+            detected_topic="Cross Posted",
+            status="published",
+            format="reel",
+            platform="both",
+            media_type="video",
+            likes=30,
+            comments=5,
+            shares=4,
+            views="1500",
+            reach="1100",
+        )
+        PublishingLog.objects.create(
+            job=job,
+            platform="facebook",
+            meta_post_id="111222333_777",
+            status="success",
+            response_payload={"metrics": {"views": 1000, "likes": 20, "comments": 3, "shares": 2, "reach": 700, "impressions": 1200}},
+        )
+        PublishingLog.objects.create(
+            job=job,
+            platform="instagram",
+            meta_post_id="179111222",
+            status="success",
+            response_payload={"metrics": {"views": 500, "likes": 10, "comments": 2, "shares": 2, "reach": 400, "impressions": 600, "saves": 9}},
+        )
+
+        resp = self.client.get("/api/history/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        totals = resp.json()["totals"]
+        self.assertEqual(totals["facebook"]["views"], 1000)
+        self.assertEqual(totals["instagram"]["views"], 500)
+        self.assertEqual(totals["all"]["views"], 1500)
+        self.assertEqual(totals["facebook"]["likes"], 20)
+        self.assertEqual(totals["instagram"]["likes"], 10)
+        self.assertEqual(totals["all"]["likes"], 30)
+        self.assertEqual(totals["all"]["saves"], 9)
+        self.assertEqual(totals["all"]["reel_count"], 1)
+
+    def test_historical_backfill_pagination_and_duplicate_prevention(self):
+        """Tests sync_recent_meta_posts follows paging.next and skips deleted/existing records."""
+        from automation.models import PublishingLog
+        from automation.services.meta_service import MetaService
+
+        deleted_job = SocialJob.objects.create(
+            job_code="JOB-DEL-SKIP",
+            transcript="Deleted IG post",
+            detected_topic="Deleted",
+            status="deleted",
+            format="post",
+            platform="instagram",
+        )
+        PublishingLog.objects.create(
+            job=deleted_job,
+            platform="instagram",
+            meta_post_id="ig_deleted_1",
+            status="success",
+            response_payload={"id": "ig_deleted_1"},
+        )
+
+        def fake_get(url, params=None, timeout=15):
+            if url.endswith("/17841400999/media"):
+                return self._mock_resp(True, 200, {
+                    "data": [
+                        {"id": "ig_deleted_1", "caption": "Old", "media_type": "IMAGE", "timestamp": "2026-12-10T10:00:00Z", "like_count": 5, "comments_count": 1},
+                        {"id": "ig_page1_1", "caption": "Page 1 IG", "media_type": "VIDEO", "media_product_type": "REELS", "timestamp": "2026-12-11T10:00:00Z", "like_count": 15, "comments_count": 2},
+                    ],
+                    "paging": {"next": "https://graph.facebook.com/v22.0/17841400999/media?after=PAGE2"},
+                })
+            if "after=PAGE2" in url:
+                return self._mock_resp(True, 200, {
+                    "data": [
+                        {"id": "ig_page2_1", "caption": "Page 2 IG", "media_type": "IMAGE", "timestamp": "2026-12-08T10:00:00Z", "like_count": 25, "comments_count": 3},
+                    ],
+                })
+            if url.endswith("/111222333"):
+                return self._mock_resp(True, 200, {"access_token": "PAGE_TOK"})
+            if url.endswith("/111222333/published_posts"):
+                return self._mock_resp(True, 200, {"data": []})
+            if url.endswith("/insights"):
+                return self._mock_resp(True, 200, {"data": [{"values": [{"value": 450}]}]})
+            return self._mock_resp(True, 200, {"like_count": 15, "comments_count": 2})
+
+        with patch("automation.services.meta_service.requests.get", side_effect=fake_get):
+            imported = MetaService.sync_recent_meta_posts(limit=10, max_pages=3)
+
+        self.assertEqual(imported, 2)
+        self.assertEqual(PublishingLog.objects.filter(meta_post_id="ig_deleted_1").count(), 1)
+        deleted_job.refresh_from_db()
+        self.assertEqual(deleted_job.status, "deleted")
+        self.assertTrue(PublishingLog.objects.filter(meta_post_id="ig_page2_1").exists())

@@ -74,6 +74,7 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
     facebookUrl = serializers.SerializerMethodField()
     instagramUrl = serializers.SerializerMethodField()
     platformMetrics = serializers.SerializerMethodField()
+    publishedAt = serializers.SerializerMethodField()
     scheduledFor = serializers.SerializerMethodField()
 
     class Meta:
@@ -102,6 +103,7 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
             'mediaType',
             'mediaExpired',
             'mediaExpiresAt',
+            'publishedAt',
             'scheduledFor',
         ]
 
@@ -126,12 +128,23 @@ class HistoryRecordSerializer(serializers.ModelSerializer):
     def get_instagramUrl(self, obj):
         return self._get_platform_url(obj, 'instagram')
 
+    def get_publishedAt(self, obj):
+        dt = obj.published_at or obj.created_at
+        return dt.isoformat() if dt else None
+
     def get_platformMetrics(self, obj):
         result = {}
         for plat in ('facebook', 'instagram'):
             log = obj.publishing_logs.filter(platform=plat, status='success').order_by('-created_at').first()
             if log and isinstance(log.response_payload, dict) and isinstance(log.response_payload.get('metrics'), dict):
-                result[plat] = log.response_payload['metrics']
+                entry = dict(log.response_payload['metrics'])
+                if log.response_payload.get('metrics_updated_at'):
+                    entry['metrics_updated_at'] = log.response_payload['metrics_updated_at']
+                if log.response_payload.get('metrics_status'):
+                    entry['metrics_status'] = log.response_payload['metrics_status']
+                if log.response_payload.get('metrics_needs'):
+                    entry['metrics_needs'] = log.response_payload['metrics_needs']
+                result[plat] = entry
         return result or None
 
     def get_mediaExpired(self, obj):

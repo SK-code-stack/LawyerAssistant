@@ -910,7 +910,7 @@ export function App() {
         syncedAt={historySyncedAt}
         isRefreshing={isHistoryRefreshing}
         onRefresh={() => refreshHistory(true, false)}
-        onSilentRefresh={() => refreshHistory(true, true)}
+        onSilentRefresh={() => refreshHistory(false, true)}
         onSelectRecord={handleSelectHistoryRecord}
         onRerunTopic={(topic) => processCommandText(topic)}
         onDeleteRecord={async (recordId) => {

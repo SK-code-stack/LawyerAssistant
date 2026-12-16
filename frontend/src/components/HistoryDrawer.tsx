@@ -96,6 +96,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   onDeleteHistoryRecord,
 }) => {
   const [filterPlatform, setFilterPlatform] = useState<'all' | 'instagram' | 'facebook'>('all');
+  const [dateRange, setDateRange] = useState<'all' | '7d' | '30d'>('all');
   const [showScheduledOnly, setShowScheduledOnly] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -192,10 +193,17 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     (r) => r.status === 'Pending' || r.status === 'Scheduled'
   );
 
-  // Filtered records
+  // Filtered records (platform + date range + scheduled)
   const filteredRecords = records.filter((r) => {
     if (showScheduledOnly && r.status !== 'Pending' && r.status !== 'Scheduled') {
       return false;
+    }
+    if (dateRange !== 'all' && r.publishedAt) {
+      const pubTime = new Date(r.publishedAt).getTime();
+      const days = dateRange === '7d' ? 7 : 30;
+      if (!Number.isNaN(pubTime) && Date.now() - pubTime > days * 24 * 60 * 60 * 1000) {
+        return false;
+      }
     }
     if (filterPlatform === 'all') return true;
     if (filterPlatform === 'instagram') return r.platform === 'instagram' || r.platform === 'both';
@@ -203,7 +211,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     return true;
   });
 
-  // Single source of truth for per-post metrics (respects active platform filter when breakdown exists)
+  // Single source of truth for per-post metrics (never mixes reach/impressions into views)
   const getActivePlatformSlice = (r: HistoryRecord) => {
     if (filterPlatform !== 'all' && r.platform === 'both' && r.platformMetrics) {
       return r.platformMetrics[filterPlatform] || null;
@@ -225,14 +233,39 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const getPostViews = (r: HistoryRecord): number => {
     const slice = getActivePlatformSlice(r);
     if (slice) {
+      return parseMetricNumber(slice.views) || parseMetricNumber(slice.plays);
+    }
+    if (r.platform === 'both' && r.platformMetrics) {
+      const fbV = r.platformMetrics.facebook
+        ? parseMetricNumber(r.platformMetrics.facebook.views)
+        : 0;
+      const igV = r.platformMetrics.instagram
+        ? parseMetricNumber(r.platformMetrics.instagram.views) || parseMetricNumber(r.platformMetrics.instagram.plays)
+        : 0;
+      if (fbV > 0 || igV > 0) return fbV + igV;
+    }
+    return parseMetricNumber(r.views);
+  };
+  const getPostReach = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    if (slice) return parseMetricNumber(slice.reach);
+    return parseMetricNumber(r.reach);
+  };
+  const getPostImpressions = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    if (slice) return parseMetricNumber(slice.impressions);
+    if (r.platformMetrics) {
       return (
-        parseMetricNumber(slice.views) ||
-        parseMetricNumber((slice as any).plays) ||
-        parseMetricNumber((slice as any).impressions) ||
-        parseMetricNumber(slice.reach)
+        parseMetricNumber(r.platformMetrics.facebook?.impressions) +
+        parseMetricNumber(r.platformMetrics.instagram?.impressions)
       );
     }
-    return parseMetricNumber(r.views) || parseMetricNumber(r.reach);
+    return 0;
+  };
+  const getPostSaves = (r: HistoryRecord): number => {
+    const slice = getActivePlatformSlice(r);
+    if (slice) return Number(slice.saves || 0);
+    return Number(r.platformMetrics?.instagram?.saves || 0);
   };
 
   // Top cards always equal the sum of the visible per-post values for the current filter
@@ -241,6 +274,32 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const totalShares = publishedFiltered.reduce((sum, r) => sum + getPostShares(r), 0);
   const totalComments = publishedFiltered.reduce((sum, r) => sum + getPostComments(r), 0);
   const totalViewsNum = publishedFiltered.reduce((sum, r) => sum + getPostViews(r), 0);
+
+  // Separate Facebook & Instagram platform totals (no double-counting on 'both' posts)
+  const fbViewsTotal = publishedFiltered.reduce((sum, r) => {
+    if (r.platform === 'facebook') return sum + parseMetricNumber(r.views);
+    if (r.platform === 'both' && r.platformMetrics?.facebook) {
+      return sum + parseMetricNumber(r.platformMetrics.facebook.views);
+    }
+    return sum;
+  }, 0);
+  const igViewsTotal = publishedFiltered.reduce((sum, r) => {
+    if (r.platform === 'instagram') return sum + parseMetricNumber(r.views);
+    if (r.platform === 'both' && r.platformMetrics?.instagram) {
+      return sum + (parseMetricNumber(r.platformMetrics.instagram.views) || parseMetricNumber(r.platformMetrics.instagram.plays));
+    }
+    return sum;
+  }, 0);
+  const fbLikesTotal = publishedFiltered.reduce((sum, r) => {
+    if (r.platform === 'facebook') return sum + (r.likes || 0);
+    if (r.platform === 'both' && r.platformMetrics?.facebook) return sum + (r.platformMetrics.facebook.likes || 0);
+    return sum;
+  }, 0);
+  const igLikesTotal = publishedFiltered.reduce((sum, r) => {
+    if (r.platform === 'instagram') return sum + (r.likes || 0);
+    if (r.platform === 'both' && r.platformMetrics?.instagram) return sum + (r.platformMetrics.instagram.likes || 0);
+    return sum;
+  }, 0);
   const allPermissionMissing =
     publishedFiltered.length > 0 &&
     publishedFiltered.every((r) => r.insights_status === 'permission_missing');
@@ -423,11 +482,22 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                   </div>
                 </div>
               </div>
+              {filterPlatform === 'all' && publishedFiltered.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#9AA4B8] px-1 pt-0.5">
+                  <span>
+                    FB: <strong className="text-[#F3EEE3]">{formatCompactNumber(fbViewsTotal)}</strong> views ·{' '}
+                    {formatCompactNumber(fbLikesTotal)} likes
+                  </span>
+                  <span>
+                    IG: <strong className="text-[#F3EEE3]">{formatCompactNumber(igViewsTotal)}</strong> views ·{' '}
+                    {formatCompactNumber(igLikesTotal)} likes
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Filter Pills */}
-            <div className="px-4 py-2.5 bg-[#0D1526] border-b border-white/[0.06] flex items-center justify-between">
-              <span className="text-xs text-[#9AA4B8]">Filter Platform:</span>
+            {/* Filter Pills (Platform + Date Range) */}
+            <div className="px-4 py-2.5 bg-[#0D1526] border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-1 bg-[#111A2E] p-1 rounded-lg border border-white/[0.06]">
                 {(
                   [
@@ -446,6 +516,27 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                     }`}
                   >
                     {tab.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center space-x-1 bg-[#111A2E] p-1 rounded-lg border border-white/[0.06]">
+                {(
+                  [
+                    { id: 'all', label: 'All Time' },
+                    { id: '7d', label: '7D' },
+                    { id: '30d', label: '30D' },
+                  ] as const
+                ).map((dt) => (
+                  <button
+                    key={dt.id}
+                    onClick={() => setDateRange(dt.id)}
+                    className={`px-2 py-1 rounded text-[11px] transition-colors ${
+                      dateRange === dt.id
+                        ? 'bg-[#16223A] text-[#DFBE6E] font-medium border border-[#C8A24A]/30'
+                        : 'text-[#9AA4B8] hover:text-[#F3EEE3]'
+                    }`}
+                  >
+                    {dt.label}
                   </button>
                 ))}
               </div>
@@ -651,32 +742,49 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       );
                     })()}
 
+                    {/* Secondary Insights (Reach, Impressions, Saves) when available */}
+                    {item.status === 'Published' && (() => {
+                      const reachVal = getPostReach(item);
+                      const impVal = getPostImpressions(item);
+                      const savesVal = getPostSaves(item);
+                      if (reachVal === 0 && impVal === 0 && savesVal === 0) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-[#9AA4B8] px-1">
+                          {reachVal > 0 && <span>Reach: {formatCompactNumber(reachVal)}</span>}
+                          {impVal > 0 && <span>Impressions: {formatCompactNumber(impVal)}</span>}
+                          {savesVal > 0 && <span>Saves: {formatCompactNumber(savesVal)}</span>}
+                        </div>
+                      );
+                    })()}
+
                     {item.status === 'Published' &&
                       filterPlatform === 'all' &&
                       item.platform === 'both' &&
                       item.platformMetrics &&
                       (item.platformMetrics.facebook || item.platformMetrics.instagram) && (
                         <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#9AA4B8] px-1">
-                          {item.platformMetrics.facebook && (
-                            <span>
-                              FB: {formatCompactNumber(item.platformMetrics.facebook.likes || 0)} likes ·{' '}
-                              {formatCompactNumber(
-                                parseMetricNumber(item.platformMetrics.facebook.views) ||
-                                  parseMetricNumber(item.platformMetrics.facebook.reach)
-                              )}{' '}
-                              views
-                            </span>
-                          )}
-                          {item.platformMetrics.instagram && (
-                            <span>
-                              IG: {formatCompactNumber(item.platformMetrics.instagram.likes || 0)} likes ·{' '}
-                              {formatCompactNumber(
-                                parseMetricNumber(item.platformMetrics.instagram.views) ||
-                                  parseMetricNumber(item.platformMetrics.instagram.reach)
-                              )}{' '}
-                              views
-                            </span>
-                          )}
+                          {item.platformMetrics.facebook && (() => {
+                            const fbV = parseMetricNumber(item.platformMetrics.facebook.views);
+                            const fbNA = fbV === 0 && item.platformMetrics.facebook.metrics_status === 'permission_missing';
+                            return (
+                              <span>
+                                FB: {formatCompactNumber(item.platformMetrics.facebook.likes || 0)} likes ·{' '}
+                                {fbNA ? 'N/A' : formatCompactNumber(fbV)} views
+                              </span>
+                            );
+                          })()}
+                          {item.platformMetrics.instagram && (() => {
+                            const igV =
+                              parseMetricNumber(item.platformMetrics.instagram.views) ||
+                              parseMetricNumber(item.platformMetrics.instagram.plays);
+                            const igNA = igV === 0 && item.platformMetrics.instagram.metrics_status === 'permission_missing';
+                            return (
+                              <span>
+                                IG: {formatCompactNumber(item.platformMetrics.instagram.likes || 0)} likes ·{' '}
+                                {igNA ? 'N/A' : formatCompactNumber(igV)} views
+                              </span>
+                            );
+                          })()}
                         </div>
                       )}
 

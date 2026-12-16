@@ -100,9 +100,34 @@ export interface HistoryRecord {
   facebookUrl?: string | null;
   instagramUrl?: string | null;
   platformMetrics?: {
-    facebook?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
-    instagram?: { likes?: number; comments?: number; shares?: number; views?: number; reach?: number };
+    facebook?: {
+      likes?: number;
+      comments?: number;
+      shares?: number;
+      views?: number;
+      plays?: number;
+      reach?: number;
+      impressions?: number;
+      saves?: number;
+      metrics_updated_at?: string;
+      metrics_status?: string;
+      metrics_needs?: string;
+    };
+    instagram?: {
+      likes?: number;
+      comments?: number;
+      shares?: number;
+      views?: number;
+      plays?: number;
+      reach?: number;
+      impressions?: number;
+      saves?: number;
+      metrics_updated_at?: string;
+      metrics_status?: string;
+      metrics_needs?: string;
+    };
   } | null;
+  publishedAt?: string | null;
   mediaUrl?: string | null;
   mediaType?: 'image' | 'video' | 'none';
   mediaExpired?: boolean;
@@ -123,10 +148,15 @@ export interface HistorySyncError {
 }
 
 export interface HistoryTotalsBucket {
+  views?: number;
   likes: number;
   shares: number;
   comments: number;
   reach: number;
+  impressions?: number;
+  saves?: number;
+  post_count?: number;
+  reel_count?: number;
 }
 
 export interface HistoryTotals {
